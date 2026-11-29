@@ -1,0 +1,39 @@
+{
+  "name": "zero-7-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lager, Ladenkasse, Onlineshop und Website f\u00fcr zero-7 (Kinderfachgesch\u00e4ft Z\u00fcrich)",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "db:populate": "pnpm --filter @zero7/api populate"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.14.0",
+    "eslint-plugin-security": "^4.2.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.9.0",
+    "turbo": "^2.11.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.72.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "nodemailer": "^10.0.6",
+      "@graphql-tools/utils": "^12.0.2",
+      "graphql-scalars": "^2.0.1"
+    }
+  }
+}

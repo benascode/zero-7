@@ -1,0 +1,40 @@
+# Abhängigkeiten
+node_modules/
+.pnpm-store/
+
+# Build-Ausgaben und Caches
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Lokale Umgebungsdateien (Vorlagen bleiben eingecheckt)
+.env
+.env.*
+!.env.example
+
+# Vendure: generierte GraphQL-Typen des Dashboards, lokale Uploads und Test-E-Mails
+apps/api/src/gql/
+apps/api/static/assets/
+apps/api/static/email/test-emails/
+
+# Kubernetes On-Prem: lokale Secret-Dateien
+deploy/k8s/overlays/*/secrets.env
+deploy/k8s/overlays/*/s3.env
+
+# OpenTofu / Terraform (.terraform.lock.hcl bleibt eingecheckt)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+
+# Logs
+*.log
+
+# Editor / Betriebssystem
+.DS_Store
+.idea/
+.vscode/

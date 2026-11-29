@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "title": "zero-7 – Magasin spécialisé pour enfants à Zurich",
+    "description": "Vêtements, chaussures, jouets, poussettes et sièges auto pour bébés et enfants. Commander en ligne, retirer en magasin à Zurich."
+  },
+  "nav": {
+    "skip": "Aller au contenu",
+    "new": "Nouveautés",
+    "baby": "Bébé",
+    "kids": "Enfants",
+    "shoes": "Chaussures",
+    "toys": "Jouets",
+    "strollers": "Poussettes & sièges auto",
+    "search": "Rechercher",
+    "account": "Compte",
+    "cart": "Panier"
+  },
+  "home": {
+    "eyebrow": "Magasin spécialisé pour enfants à Zurich",
+    "title": "Tout pour les premières années. Sélectionné, conseillé, prêt à retirer.",
+    "lead": "Parcourez et réservez en ligne, retirez au magasin de l’Uraniastrasse – souvent le jour même.",
+    "ctaShop": "Découvrir l’assortiment",
+    "ctaPickup": "Comment fonctionne Click & Collect",
+    "byAge": "Acheter par âge",
+    "ages": {
+      "a0": "0–12 mois",
+      "a1": "1–3 ans",
+      "a4": "4–7 ans",
+      "a8": "8–12 ans",
+      "a12": "Dès 12 ans"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Commander et payer en ligne, ou réserver",
+      "s2": "Attendre l’e-mail « prêt à retirer »",
+      "s3": "Montrer le code QR en magasin – c’est tout"
+    },
+    "adviceTitle": "Conseils pour poussettes et sièges auto",
+    "adviceText": "Nous prenons le temps. Essayez les modèles en magasin, nous vous montrons le montage dans la voiture."
+  },
+  "store": {
+    "title": "Rendez-nous visite",
+    "address": "Uraniastrasse 35, 8001 Zurich",
+    "hours": "Heures d’ouverture",
+    "closed": "fermé",
+    "days": {
+      "mon": "Lundi",
+      "tue": "Mardi",
+      "wed": "Mercredi",
+      "thu": "Jeudi",
+      "fri": "Vendredi",
+      "sat": "Samedi",
+      "sun": "Dimanche"
+    }
+  },
+  "footer": {
+    "jobs": "Emplois",
+    "contact": "Contact",
+    "imprint": "Mentions légales",
+    "privacy": "Protection des données",
+    "terms": "CGV",
+    "language": "Langue"
+  }
+}

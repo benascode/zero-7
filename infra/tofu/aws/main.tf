@@ -1,0 +1,291 @@
+# zero-7 auf AWS (eu-central-2, Zürich): EKS (Auto Mode), RDS for PostgreSQL (privat),
+# S3 für Produktbilder, Secrets Manager. Zugriff ohne statische Schlüssel per IRSA.
+
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 6.0" }
+    random = { source = "hashicorp/random", version = "~> 3.7" }
+    http   = { source = "hashicorp/http", version = "~> 3.5" }
+  }
+
+  encryption {
+    key_provider "pbkdf2" "main" {
+      passphrase = var.state_passphrase
+    }
+    method "aes_gcm" "main" {
+      keys = key_provider.pbkdf2.main
+    }
+    state {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+    plan {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+  }
+
+  backend "s3" {}
+}
+
+provider "aws" {
+  region = var.region
+  default_tags {
+    tags = { project = "zero-7-platform", environment = var.environment, managedBy = "opentofu" }
+  }
+}
+
+locals {
+  name = "z7-${var.environment}"
+  azs  = ["${var.region}a", "${var.region}b", "${var.region}c"]
+}
+
+resource "random_string" "suffix" {
+  length  = 5
+  upper   = false
+  special = false
+}
+
+# ------------------------------------------------------------------ Netzwerk
+
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "~> 6.0"
+
+  name             = "vpc-${local.name}"
+  cidr             = "10.40.0.0/16"
+  azs              = local.azs
+  private_subnets  = ["10.40.0.0/20", "10.40.16.0/20", "10.40.32.0/20"]
+  public_subnets   = ["10.40.100.0/24", "10.40.101.0/24", "10.40.102.0/24"]
+  database_subnets = ["10.40.200.0/24", "10.40.201.0/24", "10.40.202.0/24"]
+
+  enable_nat_gateway                 = true
+  single_nat_gateway                 = var.environment != "prod"
+  create_database_subnet_group       = true
+  create_database_subnet_route_table = true
+
+  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
+  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
+}
+
+# ------------------------------------------------------------------ Kubernetes (EKS Auto Mode)
+
+module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "~> 21.0"
+
+  name                                     = "eks-${local.name}"
+  kubernetes_version                       = "1.33"
+  endpoint_public_access                   = true
+  enable_cluster_creator_admin_permissions = true
+  enable_irsa                              = true
+
+  compute_config = {
+    enabled    = true
+    node_pools = ["general-purpose"]
+  }
+
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.private_subnets
+}
+
+# ------------------------------------------------------------------ RDS PostgreSQL
+
+resource "random_password" "db" {
+  length  = 40
+  special = false
+}
+
+resource "aws_security_group" "db" {
+  name        = "sg-${local.name}-db"
+  description = "PostgreSQL nur aus dem EKS-Cluster"
+  vpc_id      = module.vpc.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "db_from_eks" {
+  security_group_id            = aws_security_group.db.id
+  referenced_security_group_id = module.eks.cluster_primary_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+resource "aws_db_parameter_group" "pg16" {
+  name   = "pg16-${local.name}"
+  family = "postgres16"
+  parameter {
+    name  = "rds.force_ssl"
+    value = "1"
+  }
+}
+
+resource "aws_db_instance" "main" {
+  identifier                   = "psql-${local.name}"
+  engine                       = "postgres"
+  engine_version               = "16"
+  instance_class               = var.environment == "prod" ? "db.t4g.small" : "db.t4g.micro"
+  allocated_storage            = 20
+  max_allocated_storage        = 100
+  storage_encrypted            = true
+  db_name                      = "zero7"
+  username                     = "zero7"
+  password                     = random_password.db.result
+  db_subnet_group_name         = module.vpc.database_subnet_group_name
+  vpc_security_group_ids       = [aws_security_group.db.id]
+  parameter_group_name         = aws_db_parameter_group.pg16.name
+  publicly_accessible          = false
+  multi_az                     = var.environment == "prod"
+  backup_retention_period      = var.environment == "prod" ? 35 : 7
+  deletion_protection          = var.environment == "prod"
+  skip_final_snapshot          = var.environment != "prod"
+  final_snapshot_identifier    = "psql-${local.name}-final"
+  auto_minor_version_upgrade   = true
+  copy_tags_to_snapshot        = true
+  performance_insights_enabled = true
+}
+
+# RDS-CA-Bundle für die Region (für TLS mit voller Zertifikatsprüfung)
+data "http" "rds_ca" {
+  url = "https://truststore.pki.rds.amazonaws.com/${var.region}/${var.region}-bundle.pem"
+}
+
+# ------------------------------------------------------------------ S3
+
+resource "aws_s3_bucket" "assets" {
+  bucket = "zero7-assets-${var.environment}-${random_string.suffix.result}"
+}
+
+resource "aws_s3_bucket_public_access_block" "assets" {
+  bucket                  = aws_s3_bucket.assets.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "assets" {
+  bucket = aws_s3_bucket.assets.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "assets" {
+  bucket = aws_s3_bucket.assets.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+# ------------------------------------------------------------------ Secrets Manager
+
+resource "random_password" "cookie" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "superadmin" {
+  length  = 32
+  special = false
+}
+
+locals {
+  secrets = {
+    "zero7-db-password"         = random_password.db.result
+    "zero7-cookie-secret"       = random_password.cookie.result
+    "zero7-superadmin-password" = random_password.superadmin.result
+    "zero7-db-ca"               = data.http.rds_ca.response_body
+  }
+}
+
+resource "aws_secretsmanager_secret" "app" {
+  for_each                = nonsensitive(toset(keys(local.secrets)))
+  name                    = each.value
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "app" {
+  for_each      = aws_secretsmanager_secret.app
+  secret_id     = each.value.id
+  secret_string = local.secrets[each.key]
+}
+
+# ------------------------------------------------------------------ IRSA: API → S3, ESO → Secrets Manager
+
+data "aws_iam_policy_document" "irsa_api" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [module.eks.oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${module.eks.oidc_provider}:sub"
+      values   = ["system:serviceaccount:zero7:zero7-api"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${module.eks.oidc_provider}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "api" {
+  name               = "zero7-api-${var.environment}"
+  assume_role_policy = data.aws_iam_policy_document.irsa_api.json
+}
+
+data "aws_iam_policy_document" "api_s3" {
+  statement {
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [aws_s3_bucket.assets.arn]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.assets.arn}/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "api_s3" {
+  name   = "s3-assets"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.api_s3.json
+}
+
+data "aws_iam_policy_document" "irsa_eso" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [module.eks.oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${module.eks.oidc_provider}:sub"
+      values   = ["system:serviceaccount:external-secrets:external-secrets"]
+    }
+  }
+}
+
+resource "aws_iam_role" "eso" {
+  name               = "zero7-eso-${var.environment}"
+  assume_role_policy = data.aws_iam_policy_document.irsa_eso.json
+}
+
+data "aws_iam_policy_document" "eso_secrets" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = [for s in aws_secretsmanager_secret.app : s.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "eso_secrets" {
+  name   = "read-zero7-secrets"
+  role   = aws_iam_role.eso.id
+  policy = data.aws_iam_policy_document.eso_secrets.json
+}

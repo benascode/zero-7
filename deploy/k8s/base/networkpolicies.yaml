@@ -1,0 +1,48 @@
+# Zero Trust im Cluster: standardmässig ist eingehender Verkehr verboten,
+# nur explizit erlaubte Wege sind offen.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: zero7
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Ingress-Controller → Shop, API, Kasse
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-ingress
+  namespace: zero7
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [zero7-shop, zero7-api, zero7-pos]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+---
+# Shop (Server-Rendering) → API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-shop-to-api
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zero7-shop
+      ports:
+        - port: 3000

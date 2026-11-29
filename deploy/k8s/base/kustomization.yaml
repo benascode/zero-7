@@ -1,0 +1,30 @@
+# Cloud-neutrale Basis. Läuft unverändert auf AKS, GKE, EKS, k3s/RKE2 on-prem.
+# Plattformspezifisches (DB-Host, Secrets-Quelle, Identität, Domains) steckt in overlays/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: zero7
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - api/configmap.yaml
+  - api/deployment.yaml
+  - api/service.yaml
+  - api/hpa.yaml
+  - api/pdb.yaml
+  - api/migrate-job.yaml
+  - worker/deployment.yaml
+  - shop/deployment.yaml
+  - shop/service.yaml
+  - shop/hpa.yaml
+  - shop/pdb.yaml
+  - pos/deployment.yaml
+  - pos/service.yaml
+  - ingress.yaml
+  - networkpolicies.yaml
+
+# Images werden im Overlay gesetzt (images: …), damit `kustomize edit set image` greift.

@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "title": "zero-7 – Negozio specializzato per bambini a Zurigo",
+    "description": "Abbigliamento, scarpe, giocattoli, passeggini e seggiolini auto per neonati e bambini. Ordina online, ritira nel negozio di Zurigo."
+  },
+  "nav": {
+    "skip": "Vai al contenuto",
+    "new": "Novità",
+    "baby": "Neonato",
+    "kids": "Bambini",
+    "shoes": "Scarpe",
+    "toys": "Giocattoli",
+    "strollers": "Passeggini & seggiolini auto",
+    "search": "Cerca",
+    "account": "Account",
+    "cart": "Carrello"
+  },
+  "home": {
+    "eyebrow": "Negozio specializzato per bambini a Zurigo",
+    "title": "Tutto per i primi anni. Selezionato, consigliato, pronto da ritirare.",
+    "lead": "Sfoglia e prenota online, ritira nel negozio in Uraniastrasse – spesso lo stesso giorno.",
+    "ctaShop": "Scopri l’assortimento",
+    "ctaPickup": "Come funziona Click & Collect",
+    "byAge": "Acquista per età",
+    "ages": {
+      "a0": "0–12 mesi",
+      "a1": "1–3 anni",
+      "a4": "4–7 anni",
+      "a8": "8–12 anni",
+      "a12": "Dai 12 anni"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Ordina e paga online, oppure prenota",
+      "s2": "Attendi l’e-mail «pronto per il ritiro»",
+      "s3": "Mostra il codice QR in negozio – fatto"
+    },
+    "adviceTitle": "Consulenza per passeggini e seggiolini auto",
+    "adviceText": "Ci prendiamo il tempo necessario. Prova i modelli in negozio, ti mostriamo il montaggio in auto."
+  },
+  "store": {
+    "title": "Vieni a trovarci",
+    "address": "Uraniastrasse 35, 8001 Zurigo",
+    "hours": "Orari di apertura",
+    "closed": "chiuso",
+    "days": {
+      "mon": "Lunedì",
+      "tue": "Martedì",
+      "wed": "Mercoledì",
+      "thu": "Giovedì",
+      "fri": "Venerdì",
+      "sat": "Sabato",
+      "sun": "Domenica"
+    }
+  },
+  "footer": {
+    "jobs": "Lavora con noi",
+    "contact": "Contatto",
+    "imprint": "Note legali",
+    "privacy": "Protezione dei dati",
+    "terms": "CG",
+    "language": "Lingua"
+  }
+}

@@ -1,0 +1,30 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-cream: #faf6f0;
+  --color-sand: #efe6d8;
+  --color-ink: #2b2622;
+  --color-muted: #6f655c;
+  --color-line: #e3d8c8;
+  --color-accent: #d9694a;
+  --color-good: #4f7d5a;
+  --color-bad: #b3412e;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full font-sans antialiased;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  input,
+  select {
+    user-select: text;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}

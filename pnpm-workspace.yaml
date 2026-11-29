@@ -1,0 +1,15 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Nur diese Pakete dürfen Install-Skripte ausführen (Supply-Chain-Schutz).
+onlyBuiltDependencies:
+  - bcrypt
+  - esbuild
+  - re2
+  - sharp
+  - '@swc/core'
+  - msgpackr-extract
+
+# Neue Paketversionen erst nach 3 Tagen installieren (Schutz vor kompromittierten Releases).
+minimumReleaseAge: 4320

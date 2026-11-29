@@ -1,0 +1,54 @@
+# Lokale Entwicklungsumgebung. Start: `pnpm infra:up`
+# Ports sind nur an localhost gebunden.
+name: zero7
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zero7
+      POSTGRES_USER: zero7
+      POSTGRES_PASSWORD: zero7-dev-only
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U zero7 -d zero7']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redisdata:/data
+
+  s3:
+    # S3-kompatibler Objektspeicher (SeaweedFS, Apache-2.0) – gleiche API wie AWS S3, GCS, Ceph.
+    # Zum Testen: ASSET_STORAGE=s3 in apps/api/.env setzen.
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: ['server', '-s3', '-dir=/data', '-s3.port=8333', '-master.volumeSizeLimitMB=1024']
+    ports:
+      - '127.0.0.1:8333:8333'
+    volumes:
+      - s3data:/data
+
+  mailpit:
+    # Fängt alle ausgehenden E-Mails ab: http://localhost:8025
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:

@@ -1,0 +1,79 @@
+# On-Prem: k3s/RKE2/Talos o. ä. Alles läuft im Cluster: PostgreSQL (CloudNativePG),
+# Objektspeicher (SeaweedFS). Secrets aus einer lokalen, nicht eingecheckten Datei
+# (oder Vault/OpenBao mit dem Component external-secrets).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/cloudnative-pg
+  - ../../components/seaweedfs
+  - ../../components/s3-keys
+
+# Vorlage: secrets.env.example → secrets.env (gitignored)
+secretGenerator:
+  - name: zero7-api-secrets
+    namespace: zero7
+    envs: [secrets.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-s3-credentials
+    namespace: zero7
+    envs: [s3.env]
+    options: { disableNameSuffixHash: true }
+
+images:
+  - name: zero7-api
+    newName: registry.gitlab.com/fs167/zero-7/zero7-api
+    newTag: latest
+  - name: zero7-shop
+    newName: registry.gitlab.com/fs167/zero-7/zero7-shop
+    newTag: latest
+  - name: zero7-pos
+    newName: registry.gitlab.com/fs167/zero-7/zero7-pos
+    newTag: latest
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: zero7-api
+    patch: |-
+      - op: replace
+        path: /data/PUBLIC_API_URL
+        value: https://api.zero-7.ch
+      - op: replace
+        path: /data/SHOP_URL
+        value: https://www.zero-7.ch
+      - op: replace
+        path: /data/ASSET_URL_PREFIX
+        value: https://api.zero-7.ch/assets/
+      - op: replace
+        path: /data/CORS_ORIGINS
+        value: https://www.zero-7.ch,https://kasse.zero-7.ch
+  - target:
+      kind: Ingress
+      name: zero7
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts
+        value: [www.zero-7.ch, api.zero-7.ch, kasse.zero-7.ch]
+      - op: replace
+        path: /spec/rules/0/host
+        value: www.zero-7.ch
+      - op: replace
+        path: /spec/rules/1/host
+        value: api.zero-7.ch
+      - op: replace
+        path: /spec/rules/2/host
+        value: kasse.zero-7.ch
+  - target:
+      kind: Deployment
+      name: zero7-shop
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env
+        value:
+          - { name: NEXT_PUBLIC_SITE_URL, value: https://www.zero-7.ch }
+          - { name: NEXT_PUBLIC_VENDURE_API_URL, value: https://api.zero-7.ch/shop-api }
+          - { name: ASSET_HOST, value: api.zero-7.ch }

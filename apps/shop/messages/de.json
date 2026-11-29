@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "title": "zero-7 – Kinderfachgeschäft in Zürich",
+    "description": "Kleider, Schuhe, Spielwaren, Kinderwagen und Autositze für Babys und Kinder. Online bestellen, im Laden in Zürich abholen."
+  },
+  "nav": {
+    "skip": "Zum Inhalt springen",
+    "new": "Neu",
+    "baby": "Baby",
+    "kids": "Kinder",
+    "shoes": "Schuhe",
+    "toys": "Spielwaren",
+    "strollers": "Kinderwagen & Autositze",
+    "search": "Suchen",
+    "account": "Konto",
+    "cart": "Warenkorb"
+  },
+  "home": {
+    "eyebrow": "Kinderfachgeschäft seit Jahren in Zürich",
+    "title": "Alles für die ersten Jahre. Ausgewählt, beraten, abholbereit.",
+    "lead": "Online stöbern und reservieren, im Laden an der Uraniastrasse abholen – oft noch am selben Tag.",
+    "ctaShop": "Sortiment entdecken",
+    "ctaPickup": "So funktioniert Click & Collect",
+    "byAge": "Nach Alter einkaufen",
+    "ages": {
+      "a0": "0–12 Monate",
+      "a1": "1–3 Jahre",
+      "a4": "4–7 Jahre",
+      "a8": "8–12 Jahre",
+      "a12": "Ab 12 Jahren"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Online bestellen und bezahlen oder reservieren",
+      "s2": "E-Mail abwarten: «bereit zur Abholung»",
+      "s3": "QR-Code im Laden zeigen – fertig"
+    },
+    "adviceTitle": "Beratung für Kinderwagen und Autositze",
+    "adviceText": "Wir nehmen uns Zeit. Probieren Sie Modelle im Laden aus, wir zeigen Ihnen die Montage im Auto."
+  },
+  "store": {
+    "title": "Besuchen Sie uns",
+    "address": "Uraniastrasse 35, 8001 Zürich",
+    "hours": "Öffnungszeiten",
+    "closed": "geschlossen",
+    "days": {
+      "mon": "Montag",
+      "tue": "Dienstag",
+      "wed": "Mittwoch",
+      "thu": "Donnerstag",
+      "fri": "Freitag",
+      "sat": "Samstag",
+      "sun": "Sonntag"
+    }
+  },
+  "footer": {
+    "jobs": "Jobs",
+    "contact": "Kontakt",
+    "imprint": "Impressum",
+    "privacy": "Datenschutz",
+    "terms": "AGB",
+    "language": "Sprache"
+  }
+}

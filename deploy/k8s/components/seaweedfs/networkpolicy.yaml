@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-s3
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-s3
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [zero7-api, zero7-worker]
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: zero7-db
+      ports:
+        - port: 8333

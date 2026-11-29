@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zero7-s3
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-s3
+    app.kubernetes.io/component: object-storage
+spec:
+  serviceName: zero7-s3
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-s3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zero7-s3
+        app.kubernetes.io/component: object-storage
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Schreibt die S3-Zugangsdaten aus dem Secret in die SeaweedFS-Konfiguration
+        - name: config
+          image: chrislusf/seaweedfs:latest # vor Go-live auf eine Version pinnen
+          command: ['sh', '-c']
+          args:
+            - |
+              cat > /config/s3.json <<JSON
+              {"identities":[{"name":"zero7","credentials":[{"accessKey":"$S3_ACCESS_KEY_ID","secretKey":"$S3_SECRET_ACCESS_KEY"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+              JSON
+          envFrom:
+            - secretRef:
+                name: zero7-s3-credentials
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:latest # vor Go-live auf eine Version pinnen
+          command: ['weed']
+          args:
+            - server
+            - -dir=/data
+            - -s3
+            - -s3.port=8333
+            - -s3.config=/config/s3.json
+            - -master.volumeSizeLimitMB=1024
+            - -volume.max=0
+          ports:
+            - name: s3
+              containerPort: 8333
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 50Gi

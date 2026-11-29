@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zero7-pos
+  namespace: zero7
+spec:
+  selector:
+    app.kubernetes.io/name: zero7-pos
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

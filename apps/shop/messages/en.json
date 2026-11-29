@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "title": "zero-7 – Children's specialty store in Zurich",
+    "description": "Clothing, shoes, toys, strollers and car seats for babies and children. Order online, pick up in our Zurich store."
+  },
+  "nav": {
+    "skip": "Skip to content",
+    "new": "New",
+    "baby": "Baby",
+    "kids": "Kids",
+    "shoes": "Shoes",
+    "toys": "Toys",
+    "strollers": "Strollers & car seats",
+    "search": "Search",
+    "account": "Account",
+    "cart": "Cart"
+  },
+  "home": {
+    "eyebrow": "Children's specialty store in Zurich",
+    "title": "Everything for the early years. Curated, advised, ready for pickup.",
+    "lead": "Browse and reserve online, pick up at our store on Uraniastrasse – often the same day.",
+    "ctaShop": "Explore the range",
+    "ctaPickup": "How Click & Collect works",
+    "byAge": "Shop by age",
+    "ages": {
+      "a0": "0–12 months",
+      "a1": "1–3 years",
+      "a4": "4–7 years",
+      "a8": "8–12 years",
+      "a12": "12 years and up"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Order and pay online, or reserve",
+      "s2": "Wait for the “ready for pickup” email",
+      "s3": "Show your QR code in store – done"
+    },
+    "adviceTitle": "Advice on strollers and car seats",
+    "adviceText": "We take our time. Try models in store and we will show you how to install them in your car."
+  },
+  "store": {
+    "title": "Visit us",
+    "address": "Uraniastrasse 35, 8001 Zurich",
+    "hours": "Opening hours",
+    "closed": "closed",
+    "days": {
+      "mon": "Monday",
+      "tue": "Tuesday",
+      "wed": "Wednesday",
+      "thu": "Thursday",
+      "fri": "Friday",
+      "sat": "Saturday",
+      "sun": "Sunday"
+    }
+  },
+  "footer": {
+    "jobs": "Jobs",
+    "contact": "Contact",
+    "imprint": "Legal notice",
+    "privacy": "Privacy",
+    "terms": "Terms",
+    "language": "Language"
+  }
+}

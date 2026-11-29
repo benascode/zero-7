@@ -1,0 +1,33 @@
+# Build-Kontext ist der Repo-Root (siehe apps/*/Dockerfile).
+# Nichts Lokales, keine Secrets und keine fremden Build-Ausgaben ins Image.
+.git
+**/node_modules
+.pnpm-store
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+
+# Lokale Umgebungs- und Secret-Dateien
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets.env
+**/s3.env
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars
+**/.terraform
+
+# Vendure: lokale Uploads und Test-E-Mails
+apps/api/static/assets
+apps/api/static/email/test-emails
+
+# Für die Images nicht nötig
+deploy
+infra
+docs
+**/*.log
+.vscode
+.idea

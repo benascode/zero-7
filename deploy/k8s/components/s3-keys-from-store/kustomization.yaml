@@ -1,0 +1,6 @@
+# S3-Schlüssel aus dem Tresor (External Secrets Operator)
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - externalsecret.yaml

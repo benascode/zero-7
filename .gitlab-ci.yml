@@ -1,0 +1,237 @@
+# CI/CD für die zero-7 Plattform.
+# Jeder Push durchläuft check + test; auf dem Standard-Branch werden danach die Images
+# gebaut, mit dem Commit-SHA in die GitLab Container Registry geschoben und gescannt.
+# Erst nach bestandenem Scan zeigt "latest" auf das neue Image.
+# Geplante Pipelines (Schedule) führen ausschliesslich Renovate aus.
+
+stages:
+  - check
+  - test
+  - release
+  - scan
+  - promote
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      variables:
+        SAST_DISABLED: 'true'
+        SECRET_DETECTION_DISABLED: 'true'
+    - if: $CI_COMMIT_BRANCH
+
+include:
+  # GitLab-eigene Analysen (laufen in der Stufe "test")
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+variables:
+  NODE_IMAGE: node:22-bookworm-slim
+  TRIVY_IMAGE: aquasec/trivy:0.67.2
+  # Keine Telemetrie an Dritte (Datenschutz)
+  TURBO_TELEMETRY_DISABLED: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
+  VENDURE_DISABLE_TELEMETRY: 'true'
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+# Normale Jobs laufen bei jedem Push, aber nicht in geplanten Pipelines.
+.on-push:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
+
+# Release-Jobs laufen nur bei einem Push auf den Standard-Branch.
+.on-main:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Gemeinsame Basis für alle Node-Jobs: pnpm aus package.json (corepack), Store im Cache.
+.node:
+  image: $NODE_IMAGE
+  cache:
+    key:
+      files: [pnpm-lock.yaml]
+    paths: [.pnpm-store]
+  before_script:
+    - corepack enable
+    - pnpm config set store-dir "$CI_PROJECT_DIR/.pnpm-store"
+    - pnpm install --frozen-lockfile
+
+quality:
+  extends: [.node, .on-push]
+  stage: check
+  script:
+    - pnpm format:check
+    - pnpm lint
+    - pnpm typecheck
+    - pnpm test
+    - pnpm build
+
+# ADR-0003: alle Migrationen müssen auf einer leeren Datenbank durchlaufen.
+migrations:
+  extends: [.node, .on-push]
+  stage: test
+  needs: []
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_DB: zero7
+    POSTGRES_USER: zero7
+    POSTGRES_PASSWORD: ci-only
+    APP_ENV: test
+    DB_HOST: postgres
+    DB_PASSWORD: ci-only
+    # Wegwerf-Werte nur für diesen Job, keine echten Secrets
+    COOKIE_SECRET: ci-only-ci-only-ci-only-ci-only-0000
+    SUPERADMIN_USERNAME: superadmin
+    SUPERADMIN_PASSWORD: ci-only-superadmin
+  script:
+    - pnpm --filter @zero7/shared build
+    - pnpm --filter @zero7/api exec ts-node src/migrate.ts
+
+audit:
+  extends: [.node, .on-push]
+  stage: test
+  needs: []
+  script:
+    - pnpm audit --audit-level high
+
+# Alle Overlays bauen und gegen die Kubernetes- und CRD-Schemas prüfen.
+kustomize:
+  extends: .on-push
+  stage: test
+  needs: []
+  image:
+    name: alpine/k8s:1.34.1
+    entrypoint: ['']
+  script:
+    - set -o pipefail
+    - cp deploy/k8s/overlays/onprem/secrets.env.example deploy/k8s/overlays/onprem/secrets.env
+    - cp deploy/k8s/overlays/onprem/s3.env.example deploy/k8s/overlays/onprem/s3.env
+    - |
+      for overlay in onprem azure gcp aws; do
+        echo "== $overlay"
+        kustomize build "deploy/k8s/overlays/$overlay" | kubeconform -strict -summary \
+          -kubernetes-version 1.34.0 \
+          -schema-location default \
+          -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+          -
+      done
+
+tofu:
+  extends: .on-push
+  stage: test
+  needs: []
+  image:
+    name: ghcr.io/opentofu/opentofu:1.10
+    entrypoint: ['']
+  variables:
+    # Nur für validate nötig; der echte State-Schlüssel liegt nie im Repository
+    TF_VAR_state_passphrase: ci-only-passphrase-0000
+  script:
+    - tofu fmt -check -recursive infra/tofu
+    - |
+      for stack in azure gcp aws; do
+        echo "== $stack"
+        (cd "infra/tofu/$stack" && tofu init -backend=false -input=false && tofu validate)
+      done
+
+# Bekannte Schwachstellen und versehentlich eingecheckte Secrets blockieren die Pipeline.
+trivy:
+  extends: .on-push
+  stage: test
+  needs: []
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: ['']
+  script:
+    - trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
+
+# Fehlkonfigurationen in Dockerfiles, Manifesten und OpenTofu. Vorerst nur Warnung:
+# die offenen Befunde in infra/tofu sind in infra/README.md aufgeführt.
+trivy-config:
+  extends: .on-push
+  stage: test
+  needs: []
+  allow_failure: true
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: ['']
+  script:
+    - trivy config --severity HIGH,CRITICAL --exit-code 1 .
+
+# Images mit SBOM und Provenance in die GitLab Container Registry.
+images:
+  extends: .on-main
+  stage: release
+  image: docker:28
+  services:
+    - name: docker:28-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ''
+  parallel:
+    matrix:
+      - APP: [api, shop, pos]
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx create --use
+    - |
+      docker buildx build \
+        --file "apps/$APP/Dockerfile" \
+        --tag "$CI_REGISTRY_IMAGE/zero7-$APP:$CI_COMMIT_SHA" \
+        --sbom=true --provenance=mode=max \
+        --push .
+
+image-scan:
+  extends: .on-main
+  stage: scan
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: ['']
+  variables:
+    TRIVY_USERNAME: $CI_REGISTRY_USER
+    TRIVY_PASSWORD: $CI_REGISTRY_PASSWORD
+  parallel:
+    matrix:
+      - APP: [api, shop, pos]
+  script:
+    - trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$CI_REGISTRY_IMAGE/zero7-$APP:$CI_COMMIT_SHA"
+
+# "latest" erst nach bestandenem Scan auf das geprüfte Image setzen (ohne Neubau).
+promote:
+  extends: .on-main
+  stage: promote
+  image: docker:28
+  parallel:
+    matrix:
+      - APP: [api, shop, pos]
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - |
+      docker buildx imagetools create \
+        --tag "$CI_REGISTRY_IMAGE/zero7-$APP:latest" \
+        "$CI_REGISTRY_IMAGE/zero7-$APP:$CI_COMMIT_SHA"
+
+# Abhängigkeits-Updates als Merge Requests (Konfiguration: renovate.json).
+# Läuft nur in geplanten Pipelines und nur, wenn die CI/CD-Variable RENOVATE_TOKEN gesetzt ist.
+renovate:
+  stage: check
+  image:
+    name: ghcr.io/renovatebot/renovate:44
+    entrypoint: ['']
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE_TOKEN
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: $CI_API_V4_URL
+    RENOVATE_REPOSITORIES: $CI_PROJECT_PATH
+    RENOVATE_ONBOARDING: 'false'
+    RENOVATE_REQUIRE_CONFIG: required
+    LOG_LEVEL: info
+  script:
+    - renovate

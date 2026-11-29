@@ -1,0 +1,57 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Zurich",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 5,
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "commitMessageAction": "Aktualisiere",
+  "commitMessageTopic": "{{depName}}",
+  "commitMessageExtra": "auf {{#if isMajor}}v{{{newMajor}}}{{else}}{{#if isSingleVersion}}v{{{newVersion}}}{{else}}{{{newValue}}}{{/if}}{{/if}}",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"],
+    "commitMessageAction": "Lockfile auffrischen"
+  },
+  "kubernetes": {
+    "managerFilePatterns": ["/^deploy/k8s/.+\\.yaml$/"]
+  },
+  "packageRules": [
+    {
+      "description": "Kleine Updates der Entwicklungswerkzeuge bündeln (steht zuerst, damit die Gruppen darunter Vorrang haben)",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Entwicklungswerkzeuge (minor/patch)"
+    },
+    {
+      "description": "Vendure-Pakete immer gemeinsam aktualisieren (Overrides in package.json danach prüfen, siehe SECURITY.md)",
+      "matchPackageNames": ["@vendure/**"],
+      "groupName": "Vendure"
+    },
+    {
+      "description": "OpenTelemetry-Pakete müssen zueinander passen",
+      "matchPackageNames": ["@opentelemetry/**"],
+      "groupName": "OpenTelemetry"
+    },
+    {
+      "description": "Node bleibt auf der LTS-Linie 22, PostgreSQL auf 16 (ADR-0006); Hauptversionen nur bewusst von Hand",
+      "matchPackageNames": ["node", "@types/node", "postgres", "ghcr.io/cloudnative-pg/postgresql"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "required_version in infra/tofu gilt für OpenTofu, nicht für Terraform-Releases",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
+      "enabled": false
+    },
+    {
+      "description": "Eigene Images baut und taggt die Pipeline selbst",
+      "matchPackageNames": ["registry.gitlab.com/fs167/zero-7/**"],
+      "enabled": false
+    }
+  ]
+}
