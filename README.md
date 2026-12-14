@@ -1,3 +1,21 @@
+<p align="center">
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node.js-%3E%3D22.12-5FA04E?logo=nodedotjs&logoColor=white" alt="Node.js 22.12 or later"></a>
+  <a href="https://pnpm.io/"><img src="https://img.shields.io/badge/pnpm-10.28.0-F69220?logo=pnpm&logoColor=white" alt="pnpm 10.28.0"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/typescript-5.9-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.9"></a>
+  <a href="https://turborepo.com/"><img src="https://img.shields.io/badge/turborepo-2.11-EF4444?logo=turborepo&logoColor=white" alt="Turborepo 2.11"></a>
+</p>
+
+<p align="center">
+  <a href="https://vendure.io/"><img src="https://img.shields.io/badge/vendure-3.8-17C1FF" alt="Vendure 3.8"></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js 16"></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black" alt="React 19"></a>
+  <a href="https://vite.dev/"><img src="https://img.shields.io/badge/vite-PWA-646CFF?logo=vite&logoColor=white" alt="Vite"></a>
+  <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/tailwind%20css-styling-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS"></a>
+  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/postgresql-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16"></a>
+  <a href="https://kubernetes.io/"><img src="https://img.shields.io/badge/kubernetes-Kustomize-326CE5?logo=kubernetes&logoColor=white" alt="Kubernetes Kustomize"></a>
+  <a href="https://opentofu.org/"><img src="https://img.shields.io/badge/opentofu-Azure%20%7C%20GCP%20%7C%20AWS-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu"></a>
+</p>
+
 # zero-7 Plattform
 
 Lager, Ladenkasse, Onlineshop mit Click & Collect und Website für **zero-7**, das Kinderfachgeschäft an der Uraniastrasse 35 in Zürich.
