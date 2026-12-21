@@ -1,0 +1,7 @@
+# ZAP baseline rules for CI (zap-baseline.py -c ci/zap-rules.tsv). Accepted findings with reasons;
+# every other warning fails the run.
+10010	IGNORE	(NEXT_LOCALE holds only the language choice; next-intl does not offer httpOnly; it is Secure and SameSite=Lax)
+90004	IGNORE	(COEP would block payment iframes and images from the API host; CORP is same-site so the shop can load API assets)
+10015	INFO	(Informational: cache-control review; hashed assets are immutable, HTML no-cache)
+10049	INFO	(Informational: storable/non-storable content)
+10109	INFO	(Informational: modern web application detected)

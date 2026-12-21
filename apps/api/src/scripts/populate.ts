@@ -1,8 +1,8 @@
 /**
- * Befüllt eine leere Datenbank mit den zero-7-Grunddaten.
- * Aufruf: pnpm db:populate (nach `pnpm infra:up`).
- * Idempotent: Grunddaten nur auf leerer Datenbank; Sortimentsstruktur und Rollenrechte
- * werden bei jedem Aufruf ergänzt (siehe catalog-structure.ts).
+ * Fills an empty database with the zero-7 base data.
+ * Run: pnpm db:populate (after `pnpm infra:up`).
+ * Idempotent: base data only on an empty database; catalogue structure and role permissions are
+ * completed on every run (see catalog-structure.ts).
  */
 import {
   bootstrap,
@@ -11,19 +11,20 @@ import {
   CurrencyCode,
   LanguageCode,
   RequestContextService,
-  runMigrations,
   StockLocationService,
 } from '@vendure/core';
 import { populate } from '@vendure/core/cli';
 import { config } from '../vendure-config';
 import { ensureCatalogStructure } from './catalog-structure';
+import { ensureCheckout } from './checkout';
 import { initialData } from './initial-data';
+import { migrateOrThrow } from '../run-migrations';
 
 async function main() {
   const populateConfig = {
     ...config,
     apiOptions: { ...config.apiOptions, port: 3099 },
-    // Kein Dashboard/Mail beim Befüllen nötig
+    // No dashboard or mail needed while populating
     plugins: (config.plugins ?? []).filter((p) => {
       const name =
         (p as { name?: string; module?: { name?: string } }).module?.name ??
@@ -32,15 +33,16 @@ async function main() {
     }),
   };
 
-  await runMigrations(populateConfig);
+  await migrateOrThrow(populateConfig);
 
   const probe = await bootstrap(populateConfig);
   const probeCtx = await probe.get(RequestContextService).create({ apiType: 'admin' });
   const existing = await probe.get(CountryService).findAll(probeCtx, { take: 1 });
   if (existing.totalItems > 0) {
     await ensureCatalogStructure(probe, probeCtx);
+    await ensureCheckout(probe, probeCtx);
     await probe.close();
-    console.warn('Grunddaten vorhanden; Sortimentsstruktur und Rollenrechte geprüft.');
+    console.warn('Base data present; catalogue structure, role permissions and checkout checked.');
     return;
   }
   await probe.close();
@@ -48,7 +50,7 @@ async function main() {
   const app = await populate(() => bootstrap(populateConfig), initialData);
   const ctx = await app.get(RequestContextService).create({ apiType: 'admin' });
 
-  // Standardkanal: CHF, Preise inkl. MWST, vier Sprachen
+  // Default channel: CHF, prices including VAT, four languages
   const channelService = app.get(ChannelService);
   const channel = await channelService.getDefaultChannel(ctx);
   await channelService.update(ctx, {
@@ -59,7 +61,7 @@ async function main() {
     availableLanguageCodes: [LanguageCode.de, LanguageCode.en, LanguageCode.fr, LanguageCode.it],
   });
 
-  // Lagerorte: Laden (Verkaufsfläche) und Lager
+  // Stock locations: Laden (sales floor) and Lager (stock room)
   const stockLocationService = app.get(StockLocationService);
   const defaultLocation = await stockLocationService.defaultStockLocation(ctx);
   await stockLocationService.update(ctx, {
@@ -70,9 +72,12 @@ async function main() {
   await stockLocationService.create(ctx, { name: 'Lager', description: 'Lager / Reserve' });
 
   await ensureCatalogStructure(app, ctx);
+  await ensureCheckout(app, ctx);
 
   await app.close();
-  console.warn('Grunddaten angelegt: CHF, MWST CH, Click & Collect, Rollen, Lagerorte, Sortiment.');
+  console.warn(
+    'Base data created: CHF, Swiss VAT, click & collect, roles, stock locations, catalogue.',
+  );
 }
 
 main()

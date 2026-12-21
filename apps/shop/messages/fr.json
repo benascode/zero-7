@@ -60,5 +60,276 @@
     "privacy": "Protection des données",
     "terms": "CGV",
     "language": "Langue"
+  },
+  "catalog": {
+    "empty": "Aucun article pour le moment.",
+    "from": "dès",
+    "soldOut": "Épuisé en ligne",
+    "all": "Assortiment",
+    "filterAge": "Filtrer par âge",
+    "allAges": "Tous les âges",
+    "count": "{count, plural, one {# article} other {# articles}}",
+    "pages": "Pages"
+  },
+  "search": {
+    "title": "Rechercher",
+    "label": "Terme de recherche",
+    "placeholder": "Marque, article, taille …",
+    "submit": "Rechercher",
+    "results": "{count, plural, =0 {Aucun résultat pour « {term} »} one {# résultat pour « {term} »} other {# résultats pour « {term} »}}"
+  },
+  "product": {
+    "variant": "Taille / couleur",
+    "stock": {
+      "in": "Disponible en ligne – à retirer en magasin",
+      "low": "Plus que quelques pièces",
+      "out": "Épuisé en ligne – demandez en magasin"
+    },
+    "quantity": "Quantité",
+    "add": "Ajouter au panier",
+    "added": "Ajouté au panier.",
+    "toCart": "Voir le panier",
+    "back": "Assortiment",
+    "pickupHint": "Click & collect : payez en ligne et retirez en magasin, Uraniastrasse 35."
+  },
+  "cart": {
+    "title": "Panier",
+    "empty": "Votre panier est vide.",
+    "continue": "Continuer mes achats",
+    "checkout": "Passer à la caisse",
+    "pickupNote": "Retrait en magasin à Zurich, sans frais de port.",
+    "less": "un de moins",
+    "more": "un de plus",
+    "remove": "Retirer",
+    "subtotal": "Sous-total",
+    "total": "Total",
+    "vat": "dont TVA {rate} %"
+  },
+  "checkout": {
+    "title": "Caisse",
+    "empty": "Votre panier est vide.",
+    "toShop": "Voir l’assortiment",
+    "contact": "Coordonnées",
+    "firstName": "Prénom",
+    "lastName": "Nom",
+    "email": "E-mail",
+    "phone": "Téléphone (facultatif)",
+    "pickup": "Retrait",
+    "toPayment": "Continuer vers le paiement",
+    "change": "Modifier",
+    "payment": "Paiement",
+    "noPayment": "Le paiement en ligne n’est pas encore disponible. Commandez en magasin.",
+    "testMode": "Mode test : aucun montant réel n’est débité (carte test 4242 4242 4242 4242).",
+    "demoNote": "Boutique de démonstration : la commande est passée sans paiement réel.",
+    "payDemo": "Passer la commande de démonstration",
+    "paying": "Paiement en cours …",
+    "payNow": "Payer maintenant",
+    "finishing": "Finalisation du paiement …",
+    "backToPayment": "Retour au paiement"
+  },
+  "order": {
+    "title": "Merci pour votre commande",
+    "thanks": "Merci, {name} !",
+    "number": "Numéro de commande",
+    "mail": "La confirmation est envoyée à {email}.",
+    "pickup": "Nous vous écrirons dès que votre commande sera prête en magasin, Uraniastrasse 35. Munissez-vous du numéro de commande."
+  },
+  "account": {
+    "title": "Compte",
+    "signIn": "Se connecter",
+    "email": "E-mail",
+    "password": "Mot de passe",
+    "signUp": "Créer un compte",
+    "firstName": "Prénom",
+    "lastName": "Nom",
+    "newPassword": "Nouveau mot de passe (10 caractères min.)",
+    "checkMail": "Presque terminé : confirmez votre adresse e-mail avec le lien envoyé.",
+    "forgot": "Mot de passe oublié ?",
+    "resetSent": "Si un compte existe pour cette adresse, nous avons envoyé un lien.",
+    "sendReset": "Envoyer le lien",
+    "savePassword": "Enregistrer le mot de passe",
+    "working": "Un instant …",
+    "verified": "Votre adresse e-mail est confirmée.",
+    "emailChanged": "Votre nouvelle adresse e-mail est confirmée.",
+    "hello": "Bonjour {name}",
+    "orders": "Commandes",
+    "noOrders": "Aucune commande pour le moment.",
+    "signOut": "Se déconnecter",
+    "resetTitle": "Nouveau mot de passe"
+  },
+  "pickup": {
+    "lead": "Choisissez et payez en ligne, retirez en magasin – sans frais de port.",
+    "hold": "Nous gardons votre commande 7 jours à disposition."
+  },
+  "errors": {
+    "generic": "Une erreur s’est produite. Veuillez réessayer.",
+    "network": "La boutique est momentanément indisponible. Réessayez plus tard.",
+    "shipping": "Veuillez choisir le retrait.",
+    "empty": "Votre panier est vide.",
+    "contact": "Veuillez indiquer votre nom et une adresse e-mail valide.",
+    "insufficient_stock_error": "Stock insuffisant.",
+    "negative_quantity_error": "Quantité invalide.",
+    "order_limit_error": "Cette quantité est trop élevée.",
+    "invalid_credentials_error": "E-mail ou mot de passe incorrect.",
+    "not_verified_error": "Veuillez d’abord confirmer votre adresse e-mail.",
+    "password_validation_error": "Le mot de passe doit compter au moins 10 caractères.",
+    "password_reset_token_invalid_error": "Le lien n’est pas valide.",
+    "password_reset_token_expired_error": "Le lien a expiré. Demandez-en un nouveau.",
+    "verification_token_invalid_error": "Le lien n’est pas valide.",
+    "verification_token_expired_error": "Le lien a expiré.",
+    "identifier_change_token_invalid_error": "Le lien n’est pas valide.",
+    "identifier_change_token_expired_error": "Le lien a expiré.",
+    "email_address_conflict_error": "Cette adresse e-mail est déjà utilisée.",
+    "payment_processing": "Le paiement est en cours de traitement. Merci de ne pas payer une seconde fois : la confirmation arrive par e-mail dès qu’il est terminé.",
+    "payment_declined_error": "Le paiement n’a pas abouti. Réessayez ou choisissez un autre moyen.",
+    "payment_failed_error": "Le paiement a échoué.",
+    "order_state_transition_error": "La commande est incomplète. Vérifiez vos données."
+  },
+  "legal": {
+    "imprint": {
+      "title": "Mentions légales",
+      "operator": "Exploitant",
+      "uid": "IDE",
+      "representative": "Responsable du contenu",
+      "contact": "Contact",
+      "email": "E-mail",
+      "phone": "Téléphone",
+      "liabilityTitle": "Responsabilité et droits d’auteur",
+      "liability": "Nous vérifions soigneusement le contenu de ce site, sans pouvoir garantir qu’il soit complet et à jour. Les exploitants des sites liés sont seuls responsables de leur contenu.",
+      "copyright": "Les textes, images et la mise en page de ce site sont protégés par le droit d’auteur. Les images de produits et les marques appartiennent à leurs fabricants."
+    },
+    "contact": {
+      "title": "Contact",
+      "lead": "Nous vous conseillons volontiers en magasin – ou écrivez-nous.",
+      "visit": "Magasin",
+      "reach": "E-mail et téléphone",
+      "orders": "Vos commandes en ligne se trouvent dans votre",
+      "account": "compte client."
+    },
+    "jobs": {
+      "title": "Emplois",
+      "lead": "Vous aimez les vêtements pour enfants, les jouets et le bon conseil ? Vous avez peut-être votre place dans notre petite équipe.",
+      "none": "Nous n’avons actuellement aucun poste ouvert, mais nous lisons volontiers les candidatures spontanées.",
+      "apply": "Candidatures à :"
+    },
+    "privacy": {
+      "title": "Politique de confidentialité",
+      "updated": "Version : décembre 2026",
+      "sections": [
+        {
+          "h": "Responsable du traitement",
+          "p": [
+            "{operator}, Uraniastrasse 35, 8001 Zurich, {email}, est responsable du traitement de vos données personnelles. Nous respectons la loi fédérale sur la protection des données (LPD)."
+          ]
+        },
+        {
+          "h": "Données traitées",
+          "p": [
+            "Pour une commande : nom, adresse e-mail, éventuellement numéro de téléphone, articles commandés et statut du paiement. Avec un compte client, également vos données de connexion (le mot de passe uniquement sous forme de hash) et vos commandes passées.",
+            "Lors de la visite du site, nos serveurs traitent des données techniquement nécessaires (adresse IP, heure, page consultée) pour l’exploitation et la sécurité ; ces journaux sont supprimés après peu de temps."
+          ]
+        },
+        {
+          "h": "Finalités",
+          "p": [
+            "Nous utilisons ces données pour traiter votre commande, vous informer du retrait, gérer votre compte et respecter nos obligations légales. Nous ne vendons pas de données et n’utilisons aucun traceur publicitaire ou d’analyse."
+          ]
+        },
+        {
+          "h": "Paiement",
+          "p": [
+            "Les paiements en ligne sont traités par Stripe (Stripe Payments Europe Ltd., Irlande). Vous saisissez vos données de carte et TWINT directement chez Stripe ; elles n’atteignent pas nos systèmes. Stripe utilise ses propres cookies de prévention de la fraude et peut transférer des données aux États-Unis, avec des clauses contractuelles types et le Swiss-U.S. Data Privacy Framework."
+          ]
+        },
+        {
+          "h": "Cookies",
+          "p": [
+            "La boutique n’utilise que des cookies techniquement nécessaires : panier et connexion, langue choisie et finalisation de la commande. Vous pouvez les supprimer dans votre navigateur ; sans eux, le panier et le compte ne fonctionnent pas."
+          ]
+        },
+        {
+          "h": "Destinataires et lieu",
+          "p": [
+            "Nos serveurs se trouvent en Suisse. Nous faisons appel à un prestataire pour l’envoi des e-mails. Les prestataires ne reçoivent que les données nécessaires à leur mandat et sont contractuellement tenus à la protection des données."
+          ]
+        },
+        {
+          "h": "Conservation",
+          "p": [
+            "Nous conservons les données de commande et comptables pendant 10 ans, comme l’exige le Code des obligations. Vous pouvez faire supprimer votre compte à tout moment ; les données soumises à l’obligation de conservation restent enregistrées jusqu’à l’échéance."
+          ]
+        },
+        {
+          "h": "Vos droits",
+          "p": [
+            "Vous pouvez demander l’accès à vos données, leur rectification ou leur suppression et vous opposer à leur traitement. Écrivez à {email}. Vous pouvez aussi déposer une plainte auprès du Préposé fédéral à la protection des données et à la transparence (PFPDT)."
+          ]
+        },
+        {
+          "h": "Modifications",
+          "p": [
+            "Nous adaptons cette politique lorsque la boutique ou le droit changent. La version publiée ici fait foi."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "title": "Conditions générales",
+      "updated": "Version : décembre 2026",
+      "sections": [
+        {
+          "h": "Champ d’application",
+          "p": [
+            "Ces conditions s’appliquent aux commandes passées dans la boutique en ligne de {operator}, Uraniastrasse 35, 8001 Zurich. La boutique s’adresse à la clientèle en Suisse."
+          ]
+        },
+        {
+          "h": "Conclusion du contrat",
+          "p": [
+            "En envoyant votre commande, vous faites une offre ferme. Le contrat est conclu par notre confirmation de commande par e-mail. Si un article n’est exceptionnellement pas disponible, nous vous en informons et remboursons les montants déjà payés."
+          ]
+        },
+        {
+          "h": "Prix et paiement",
+          "p": [
+            "Tous les prix sont en francs suisses, TVA comprise. Le paiement s’effectue en ligne lors de la commande, avec les moyens proposés (p. ex. carte ou TWINT via Stripe)."
+          ]
+        },
+        {
+          "h": "Retrait (click & collect)",
+          "p": [
+            "Nous n’expédions pas de marchandise. Dès que votre commande est prête, vous recevez un e-mail et pouvez la retirer en magasin pendant les heures d’ouverture ; munissez-vous du numéro de commande. Nous gardons la commande 7 jours. Si elle n’est pas retirée, nous l’annulons et remboursons le montant."
+          ]
+        },
+        {
+          "h": "Échange et retour",
+          "p": [
+            "Le droit suisse ne prévoit pas de droit de rétractation légal. Un échange ou un retour de marchandise non utilisée est possible en magasin après entente."
+          ]
+        },
+        {
+          "h": "Garantie",
+          "p": [
+            "La garantie légale de deux ans s’applique aux défauts. Signalez un défaut dès sa découverte ; nous réparons, remplaçons ou remboursons le prix."
+          ]
+        },
+        {
+          "h": "Responsabilité",
+          "p": [
+            "Nous ne répondons des dommages qu’en cas de faute intentionnelle ou de négligence grave, dans la mesure permise par la loi. La responsabilité pour les dommages corporels et selon la loi sur la responsabilité du fait des produits demeure réservée."
+          ]
+        },
+        {
+          "h": "Protection des données",
+          "p": ["Le traitement de vos données est décrit dans notre politique de confidentialité."]
+        },
+        {
+          "h": "Droit applicable et for",
+          "p": [
+            "Le droit suisse s’applique, à l’exclusion de la Convention de Vienne. Le for est à Zurich ; les consommateurs peuvent aussi agir à leur domicile."
+          ]
+        }
+      ]
+    }
   }
 }

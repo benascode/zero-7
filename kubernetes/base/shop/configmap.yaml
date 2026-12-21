@@ -1,0 +1,19 @@
+# Settings of the shop. Overlays set the domains; the operator details (imprint, privacy
+# policy, terms) must be filled in before the first rollout: the shop refuses to start in
+# production without STORE_LEGAL_NAME and STORE_EMAIL.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zero7-shop
+  namespace: zero7
+data:
+  NEXT_PUBLIC_SITE_URL: https://www.example.ch
+  NEXT_PUBLIC_VENDURE_API_URL: https://api.example.ch/shop-api
+  ASSET_HOST: api.example.ch
+  # Server rendering talks to the API inside the cluster.
+  VENDURE_SHOP_API_URL: http://zero7-api/shop-api
+  STORE_LEGAL_NAME: ''
+  STORE_EMAIL: ''
+  STORE_PHONE: ''
+  STORE_UID: ''
+  STORE_REPRESENTATIVE: ''

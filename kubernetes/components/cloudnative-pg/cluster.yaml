@@ -1,0 +1,37 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: zero7-db
+  namespace: zero7
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie@sha256:bd26815770c863bc4b93365fa90a978b7c82003e4795bd371250cecc5de6637b
+  primaryUpdateStrategy: unsupervised
+  # Superuser login (secret zero7-db-superuser) only for the db-setup job, which
+  # creates one database and login per service (ADR-0008).
+  enableSuperuserAccess: true
+  bootstrap:
+    initdb:
+      database: zero7
+      owner: zero7
+  storage:
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  postgresql:
+    parameters:
+      max_connections: '100'
+      ssl_min_protocol_version: TLSv1.2
+  # Backups to S3-compatible storage (PITR). Set target and keys in the overlay.
+  # backup:
+  #   retentionPolicy: 30d
+  #   barmanObjectStore:
+  #     destinationPath: s3://zero7-backups/db
+  #     endpointURL: http://zero7-s3:8333
+  #     s3Credentials:
+  #       accessKeyId: { name: zero7-s3-credentials, key: S3_ACCESS_KEY_ID }
+  #       secretAccessKey: { name: zero7-s3-credentials, key: S3_SECRET_ACCESS_KEY }

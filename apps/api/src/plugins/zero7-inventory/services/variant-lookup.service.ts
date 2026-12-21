@@ -1,6 +1,4 @@
 import { Injectable } from '@nestjs/common';
-// Kein «import type»: Nest braucht die Klassen zur Laufzeit für die Dependency Injection.
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import {
   ProductVariant,
   ProductVariantService,
@@ -11,7 +9,7 @@ import {
 } from '@vendure/core';
 import { equivalentGtins } from '@zero7/shared';
 
-/** Suche einer Variante über ihren Strichcode (Scan-Erfassung, Spezifikation Phase 2, Abschnitt 5.1). */
+/** Looks up a variant by its barcode (scan capture, specification phase 2, section 5.1). */
 @Injectable()
 export class VariantLookupService {
   constructor(
@@ -20,8 +18,8 @@ export class VariantLookupService {
   ) {}
 
   /**
-   * Findet die Variante zum Code, auch wenn er in einer anderen Schreibweise gespeichert ist
-   * (UPC-A ↔ EAN-13 mit führender Null). `undefined` = unbekannter Code.
+   * Finds the variant of a code, also when it is stored in another spelling (UPC-A ↔ EAN-13 with
+   * a leading zero). `undefined` = unknown code.
    */
   async findByGtin(
     ctx: RequestContext,
@@ -43,18 +41,18 @@ export class VariantLookupService {
       .andWhere('variant.deletedAt IS NULL')
       .orderBy('variant.id', 'ASC')
       .getMany();
-    // Die Eindeutigkeit in der Datenbank gilt pro Schreibweise. Sind ausnahmsweise mehrere
-    // Schreibweisen desselben Codes vergeben, gewinnt die exakt gescannte, sonst die älteste Variante.
+    // The database is unique per spelling. If several spellings of one code are in use, the
+    // exactly scanned one wins, else the oldest variant.
     const gtinOf = (variant: ProductVariant) => (variant.customFields as { gtin?: string }).gtin;
     const match = matches.find((variant) => gtinOf(variant) === code) ?? matches[0];
     if (!match) return undefined;
-    // Über den Service laden: Übersetzungen und Preise wie in der übrigen API
+    // Load through the service: translations and prices as in the rest of the API
     return this.productVariantService.findOne(ctx, match.id);
   }
 
   /**
-   * Ob der Code in irgendeiner Schreibweise schon vergeben ist. Zählt auch gelöschte Varianten:
-   * Vendure löscht nur logisch, der Code bleibt in der Datenbank belegt.
+   * Whether the code is used in any spelling. Counts deleted variants too: Vendure deletes only
+   * logically, so the code stays taken in the database.
    */
   async isGtinTaken(ctx: RequestContext, gtin: string): Promise<boolean> {
     const codes = equivalentGtins(gtin);

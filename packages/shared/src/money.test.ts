@@ -14,14 +14,14 @@ describe('parseChf', () => {
     expect(parseChf(input)).toBe(expected);
   });
 
-  it('lehnt ungültige Beträge ab', () => {
+  it('rejects invalid amounts', () => {
     expect(() => parseChf('12.345')).toThrow(RangeError);
     expect(() => parseChf('abc')).toThrow(RangeError);
   });
 });
 
 describe('rappen', () => {
-  it('lehnt Kommazahlen ab', () => {
+  it('rejects fractions', () => {
     expect(() => rappen(10.5)).toThrow(RangeError);
   });
 });
@@ -42,17 +42,17 @@ describe('roundTo5Rappen', () => {
 });
 
 describe('formatChf', () => {
-  it('formatiert als CHF', () => {
+  it('formats as CHF', () => {
     expect(formatChf(rappen(4990))).toMatch(/CHF\s?49\.90/);
   });
 });
 
 describe('vatFromGross', () => {
-  it('berechnet 8.1 % MWST aus Brutto', () => {
+  it('computes 8.1 % VAT from gross', () => {
     // 108.10 brutto → 8.10 MWST
     expect(vatFromGross(rappen(10810), 'standard')).toBe(810);
   });
-  it('berechnet 2.6 % MWST aus Brutto', () => {
+  it('computes 2.6 % VAT from gross', () => {
     expect(vatFromGross(rappen(10260), 'reduced')).toBe(260);
   });
 });

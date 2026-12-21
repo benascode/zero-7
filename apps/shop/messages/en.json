@@ -60,5 +60,276 @@
     "privacy": "Privacy",
     "terms": "Terms",
     "language": "Language"
+  },
+  "catalog": {
+    "empty": "No articles here at the moment.",
+    "from": "from",
+    "soldOut": "Sold out online",
+    "all": "All products",
+    "filterAge": "Filter by age",
+    "allAges": "All ages",
+    "count": "{count, plural, one {# article} other {# articles}}",
+    "pages": "Pages"
+  },
+  "search": {
+    "title": "Search",
+    "label": "Search term",
+    "placeholder": "Brand, article, size …",
+    "submit": "Search",
+    "results": "{count, plural, =0 {Nothing found for “{term}”} one {# result for “{term}”} other {# results for “{term}”}}"
+  },
+  "product": {
+    "variant": "Size / colour",
+    "stock": {
+      "in": "Available online – ready for pickup in store",
+      "low": "Only a few left",
+      "out": "Sold out online – ask in store"
+    },
+    "quantity": "Quantity",
+    "add": "Add to cart",
+    "added": "Added to your cart.",
+    "toCart": "View cart",
+    "back": "All products",
+    "pickupHint": "Click & collect: pay online and pick up in our store at Uraniastrasse 35."
+  },
+  "cart": {
+    "title": "Cart",
+    "empty": "Your cart is empty.",
+    "continue": "Continue shopping",
+    "checkout": "Checkout",
+    "pickupNote": "Pickup in our Zurich store, no shipping costs.",
+    "less": "one less",
+    "more": "one more",
+    "remove": "Remove",
+    "subtotal": "Subtotal",
+    "total": "Total",
+    "vat": "incl. {rate} % VAT"
+  },
+  "checkout": {
+    "title": "Checkout",
+    "empty": "Your cart is empty.",
+    "toShop": "Browse products",
+    "contact": "Contact",
+    "firstName": "First name",
+    "lastName": "Last name",
+    "email": "E-mail",
+    "phone": "Phone (optional)",
+    "pickup": "Pickup",
+    "toPayment": "Continue to payment",
+    "change": "Change",
+    "payment": "Payment",
+    "noPayment": "Online payment is not set up yet. Please order in store.",
+    "testMode": "Test mode: no real money is charged (test card 4242 4242 4242 4242).",
+    "demoNote": "Demo shop: the order is placed without a real payment.",
+    "payDemo": "Place demo order",
+    "paying": "Processing payment …",
+    "payNow": "Pay now",
+    "finishing": "Finishing your payment …",
+    "backToPayment": "Back to payment"
+  },
+  "order": {
+    "title": "Thank you for your order",
+    "thanks": "Thank you, {name}!",
+    "number": "Order number",
+    "mail": "The confirmation goes to {email}.",
+    "pickup": "We will e-mail you as soon as your order is ready in our store at Uraniastrasse 35. Please bring your order number."
+  },
+  "account": {
+    "title": "Account",
+    "signIn": "Sign in",
+    "email": "E-mail",
+    "password": "Password",
+    "signUp": "Create account",
+    "firstName": "First name",
+    "lastName": "Last name",
+    "newPassword": "New password (at least 10 characters)",
+    "checkMail": "Almost done: please confirm your e-mail address with the link we sent you.",
+    "forgot": "Forgot your password?",
+    "resetSent": "If an account exists for this address, we have sent a link.",
+    "sendReset": "Send link",
+    "savePassword": "Save password",
+    "working": "One moment …",
+    "verified": "Your e-mail address is confirmed.",
+    "emailChanged": "Your new e-mail address is confirmed.",
+    "hello": "Hello {name}",
+    "orders": "Orders",
+    "noOrders": "No orders yet.",
+    "signOut": "Sign out",
+    "resetTitle": "New password"
+  },
+  "pickup": {
+    "lead": "Choose and pay online, pick up in store – no shipping costs.",
+    "hold": "We keep your order ready for pickup for 7 days."
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "network": "The shop is unavailable right now. Please try again later.",
+    "shipping": "Please choose the pickup.",
+    "empty": "Your cart is empty.",
+    "contact": "Please enter your name and a valid e-mail address.",
+    "insufficient_stock_error": "Not enough left in stock.",
+    "negative_quantity_error": "Invalid quantity.",
+    "order_limit_error": "This quantity is too large.",
+    "invalid_credentials_error": "E-mail or password is wrong.",
+    "not_verified_error": "Please confirm your e-mail address first.",
+    "password_validation_error": "The password needs at least 10 characters.",
+    "password_reset_token_invalid_error": "The link is invalid.",
+    "password_reset_token_expired_error": "The link has expired. Please request a new one.",
+    "verification_token_invalid_error": "The link is invalid.",
+    "verification_token_expired_error": "The link has expired.",
+    "identifier_change_token_invalid_error": "The link is invalid.",
+    "identifier_change_token_expired_error": "The link has expired.",
+    "email_address_conflict_error": "This e-mail address is already in use.",
+    "payment_processing": "The payment is still being processed. Please do not pay again: the confirmation comes by e-mail once it is complete.",
+    "payment_declined_error": "The payment was not completed. Please try again or choose another method.",
+    "payment_failed_error": "The payment failed.",
+    "order_state_transition_error": "The order is incomplete. Please check your details."
+  },
+  "legal": {
+    "imprint": {
+      "title": "Imprint",
+      "operator": "Operator",
+      "uid": "Company number (UID)",
+      "representative": "Responsible for the content",
+      "contact": "Contact",
+      "email": "E-mail",
+      "phone": "Phone",
+      "liabilityTitle": "Liability and copyright",
+      "liability": "We check the content of this website carefully but cannot guarantee that it is complete and up to date. The operators of linked websites are solely responsible for their content.",
+      "copyright": "Texts, images and design of this website are protected by copyright. Product images and brand names belong to their manufacturers."
+    },
+    "contact": {
+      "title": "Contact",
+      "lead": "We are happy to advise you in person in our store – or write to us.",
+      "visit": "Store",
+      "reach": "E-mail and phone",
+      "orders": "You will find your online orders in your",
+      "account": "account."
+    },
+    "jobs": {
+      "title": "Jobs",
+      "lead": "Do you love children’s clothes, toys and good advice? Then you might fit into our small team.",
+      "none": "We have no open positions at the moment, but we are always glad to read unsolicited applications.",
+      "apply": "Applications to:"
+    },
+    "privacy": {
+      "title": "Privacy policy",
+      "updated": "Last updated: December 2026",
+      "sections": [
+        {
+          "h": "Controller",
+          "p": [
+            "{operator}, Uraniastrasse 35, 8001 Zurich, {email}, is responsible for processing your personal data. We comply with the Swiss Federal Act on Data Protection (FADP)."
+          ]
+        },
+        {
+          "h": "What we process",
+          "p": [
+            "For an order: name, e-mail address, optionally your phone number, the items ordered and the payment status. With a customer account also your sign-in details (the password only as a hash) and your past orders.",
+            "When you visit the website, our servers process technically necessary data (IP address, time, page requested) for operation and security; these logs are deleted after a short time."
+          ]
+        },
+        {
+          "h": "Why",
+          "p": [
+            "We use the data to process your order, tell you when it is ready for pickup, manage your account and meet legal obligations. We do not sell data and use no advertising or analytics trackers."
+          ]
+        },
+        {
+          "h": "Payment",
+          "p": [
+            "Online payments are handled by Stripe (Stripe Payments Europe Ltd., Ireland). You enter card and TWINT details directly with Stripe; they never reach our systems. Stripe sets its own fraud-prevention cookies and may transfer data to the USA, safeguarded by standard contractual clauses and the Swiss-U.S. Data Privacy Framework."
+          ]
+        },
+        {
+          "h": "Cookies",
+          "p": [
+            "The shop only sets technically necessary cookies: for the cart and sign-in, the chosen language and completing an order. You can delete them in your browser; without them the cart and account do not work."
+          ]
+        },
+        {
+          "h": "Recipients and location",
+          "p": [
+            "Our servers are located in Switzerland. We use an e-mail service provider to send e-mails. Service providers only receive the data they need for their task and are contractually bound to data protection."
+          ]
+        },
+        {
+          "h": "Retention",
+          "p": [
+            "We keep order and accounting data for 10 years as required by the Swiss Code of Obligations. You can have your customer account deleted at any time; order data subject to retention stays stored until the period ends."
+          ]
+        },
+        {
+          "h": "Your rights",
+          "p": [
+            "You may request access to your data, have it corrected or deleted, and object to its processing. Write to {email}. You may also lodge a complaint with the Federal Data Protection and Information Commissioner (FDPIC)."
+          ]
+        },
+        {
+          "h": "Changes",
+          "p": [
+            "We update this policy when the shop or the law changes. The version published here applies."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "title": "Terms and conditions",
+      "updated": "Last updated: December 2026",
+      "sections": [
+        {
+          "h": "Scope",
+          "p": [
+            "These terms apply to orders in the online shop of {operator}, Uraniastrasse 35, 8001 Zurich. The shop is intended for customers in Switzerland."
+          ]
+        },
+        {
+          "h": "Contract",
+          "p": [
+            "By submitting your order you make a binding offer. The contract is concluded with our order confirmation by e-mail. If an item is unexpectedly unavailable, we inform you and refund any amount already paid."
+          ]
+        },
+        {
+          "h": "Prices and payment",
+          "p": [
+            "All prices are in Swiss francs and include VAT. Payment is made online when ordering, with the methods offered in the checkout (e.g. card or TWINT via Stripe)."
+          ]
+        },
+        {
+          "h": "Pickup (click & collect)",
+          "p": [
+            "We do not ship goods. As soon as your order is ready you receive an e-mail and can collect it in our store during opening hours; please bring your order number. We keep the order for 7 days. If it is not collected, we cancel it and refund the amount."
+          ]
+        },
+        {
+          "h": "Exchanges and returns",
+          "p": [
+            "Swiss law provides no statutory right of withdrawal. Unused goods can be exchanged or returned in the store by arrangement."
+          ]
+        },
+        {
+          "h": "Warranty",
+          "p": [
+            "The statutory warranty of two years applies to defects. Please report a defect as soon as you discover it; we repair, replace or refund the purchase price."
+          ]
+        },
+        {
+          "h": "Liability",
+          "p": [
+            "We are liable for damage only in cases of intent or gross negligence, as far as the law permits. Liability for personal injury and under the Product Liability Act remains unaffected."
+          ]
+        },
+        {
+          "h": "Data protection",
+          "p": ["How we process your data is described in our privacy policy."]
+        },
+        {
+          "h": "Law and jurisdiction",
+          "p": [
+            "Swiss law applies, excluding the UN Convention on Contracts for the International Sale of Goods. The place of jurisdiction is Zurich; consumers may also sue at their place of residence."
+          ]
+        }
+      ]
+    }
   }
 }

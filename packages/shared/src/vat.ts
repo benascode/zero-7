@@ -1,6 +1,6 @@
 import { rappen, type Rappen } from './money.js';
 
-/** Schweizer MWST-Sätze ab 1.1.2024 in Basispunkten (1 % = 100). */
+/** Swiss VAT rates since 1 Jan 2024 in basis points (1 % = 100). */
 export const VAT_RATES_CH = {
   standard: 810,
   reduced: 260,
@@ -10,11 +10,11 @@ export const VAT_RATES_CH = {
 
 export type VatCategory = keyof typeof VAT_RATES_CH;
 
-/** Berechnet den MWST-Anteil aus einem Bruttobetrag (Preise in CH sind inkl. MWST). */
+/** VAT share of a gross amount (Swiss prices include VAT). */
 export function vatFromGross(gross: Rappen, category: VatCategory): Rappen {
-  // category ist ein geschlossener Union-Typ, kein Benutzereingabe-Schlüssel
+  // category is a closed union type, not a user-supplied key
   // eslint-disable-next-line security/detect-object-injection
   const bp = VAT_RATES_CH[category];
-  // gross * bp / (10000 + bp), kaufmännisch auf ganze Rappen gerundet
+  // gross * bp / (10000 + bp), rounded half-up to whole Rappen
   return rappen(Math.round((gross * bp) / (10_000 + bp)));
 }

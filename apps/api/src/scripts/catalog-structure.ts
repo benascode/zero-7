@@ -1,8 +1,8 @@
 /**
- * Sortimentsstruktur, Shop-Kanal und Rollenrechte für Artikel & Lager (Spezifikation Phase 2).
- * Idempotent: Facetten, Kategorien und der Kanal werden nur ergänzt; die Rechte der drei
- * Mitarbeiterrollen werden mit der Definition im Code abgeglichen. Wird von `pnpm db:populate` bei jedem Aufruf
- * ausgeführt, auch auf einer bereits befüllten Datenbank.
+ * Catalogue structure, shop channel and role permissions for products & stock (specification
+ * phase 2). Idempotent: facets, categories and the channel are only added; the permissions of the
+ * three staff roles are synced with the definition in code. Runs on every `pnpm db:populate`,
+ * also on a populated database.
  */
 import {
   type bootstrap,
@@ -26,18 +26,18 @@ import {
 import { SHOP_CHANNEL_CODE } from '../plugins/zero7-core/channels';
 import { initialData } from './initial-data';
 
-/** Die laufende Vendure-Anwendung, wie sie `bootstrap()` liefert. */
+/** The running Vendure application as returned by `bootstrap()`. */
 type App = Awaited<ReturnType<typeof bootstrap>>;
 
 const lang = LanguageCode.de;
 
-/** Merkmale als Facetten. Marke und Saison starten leer und wachsen bei der Erfassung. */
+/** Attributes as facets. Brand and season start empty and grow with each capture. */
 const FACETS: Array<{ code: string; name: string; values: Array<{ code: string; name: string }> }> =
   [
     {
       code: 'category',
       name: 'Kategorie',
-      // Codes entsprechen den Pfaden im Shop (/sortiment/<code>)
+      // Codes match the shop paths (/sortiment/<code>)
       values: [
         { code: 'baby', name: 'Baby' },
         { code: 'kids', name: 'Kinder' },
@@ -49,7 +49,7 @@ const FACETS: Array<{ code: string; name: string; values: Array<{ code: string; 
     {
       code: 'age-group',
       name: 'Altersgruppe',
-      // Codes entsprechen dem Filter «nach Alter» im Shop (?alter=<code>)
+      // Codes match the shop's age filter (?alter=<code>)
       values: [
         { code: 'a0', name: '0–12 Monate' },
         { code: 'a1', name: '1–3 Jahre' },
@@ -98,7 +98,7 @@ async function ensureFacets(app: App, ctx: RequestContext) {
   return valueIds;
 }
 
-/** Pro Kategorie eine Collection, die alle Artikel mit dem passenden Merkmal enthält. */
+/** One collection per category holding all products with the matching attribute. */
 async function ensureCollections(app: App, ctx: RequestContext, valueIds: Map<string, ID>) {
   const collectionService = app.get(CollectionService);
   const categories = FACETS.find((f) => f.code === 'category')?.values ?? [];
@@ -126,10 +126,10 @@ async function ensureCollections(app: App, ctx: RequestContext, valueIds: Map<st
 }
 
 /**
- * Gleicht die drei Mitarbeiterrollen mit der Definition in initial-data.ts ab (hinzufügen und
- * entziehen). Die Definition im Code ist massgebend; Änderungen an diesen Rollen im Dashboard
- * werden beim nächsten `pnpm db:populate` überschrieben.
- * Direkt über das Repository: RoleService zeigt Rollen nur einem angemeldeten Benutzer.
+ * Syncs the three staff roles with the definition in initial-data.ts (grant and revoke). The
+ * definition in code wins; changes to these roles in the dashboard are overwritten by the next
+ * `pnpm db:populate`. Uses the repository directly: RoleService shows roles only to a signed-in
+ * user.
  */
 async function ensureRolePermissions(app: App, ctx: RequestContext) {
   const roles = app.get(TransactionalConnection).getRepository(ctx, Role);
@@ -154,8 +154,8 @@ export async function ensureCatalogStructure(app: App, ctx: RequestContext) {
 }
 
 /**
- * Kanal des Onlineshops (ADR-0007): gleiche Währung, Sprachen und Zonen wie der Standardkanal.
- * Kategorien, Merkmale und Lagerorte werden ihm zugewiesen; Artikel erst bei der Freigabe.
+ * Channel of the online shop (ADR-0007): same currency, languages and zones as the default
+ * channel. Categories, attributes and stock locations are assigned to it; products only on release.
  */
 async function ensureShopChannel(app: App, ctx: RequestContext) {
   const channelService = app.get(ChannelService);
@@ -169,7 +169,7 @@ async function ensureShopChannel(app: App, ctx: RequestContext) {
       relations: ['defaultTaxZone', 'defaultShippingZone'],
     });
     if (!standard.defaultTaxZone || !standard.defaultShippingZone) {
-      throw new Error('Standardkanal ohne Steuer- oder Versandzone; Grunddaten unvollständig.');
+      throw new Error('default channel has no tax or shipping zone; base data incomplete');
     }
     const created = await channelService.create(ctx, {
       code: SHOP_CHANNEL_CODE,
@@ -183,13 +183,13 @@ async function ensureShopChannel(app: App, ctx: RequestContext) {
       defaultShippingZoneId: standard.defaultShippingZone.id,
     });
     if (!(created instanceof Channel)) {
-      throw new Error(`Shop-Kanal konnte nicht angelegt werden: ${created.message}`);
+      throw new Error(`could not create the shop channel: ${created.message}`);
     }
     shop = created;
   }
 
-  // Direkt über den ChannelService: die assign…ToChannel-Methoden der Fachservices verlangen
-  // einen angemeldeten Benutzer. Bereits zugewiesene Einträge bleiben unverändert.
+  // Directly through ChannelService: the assign…ToChannel methods of the domain services need a
+  // signed-in user. Entries already assigned stay unchanged.
   const facets = await connection.getRepository(ctx, Facet).find({ relations: ['values'] });
   for (const facet of facets) {
     await channelService.assignToChannels(ctx, Facet, facet.id, [shop.id]);
@@ -201,7 +201,7 @@ async function ensureShopChannel(app: App, ctx: RequestContext) {
   for (const collection of collections) {
     await channelService.assignToChannels(ctx, Collection, collection.id, [shop.id]);
   }
-  // Vendure zählt in einem Kanal nur den Bestand der ihm zugewiesenen Lagerorte
+  // In a channel Vendure counts only the stock of the locations assigned to it
   const stockLocations = await connection.getRepository(ctx, StockLocation).find();
   for (const location of stockLocations) {
     await channelService.assignToChannels(ctx, StockLocation, location.id, [shop.id]);

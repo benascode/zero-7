@@ -3,20 +3,18 @@ import { adminApiExtensions } from './api/api-extensions';
 import { ProductCaptureResolver } from './api/product-capture.resolver';
 import { VariantLookupResolver } from './api/variant-lookup.resolver';
 import { variantCustomFields } from './custom-fields';
-import { InventoryEntry } from './entities/inventory-entry.entity';
 import { inventoryPermissions } from './permissions';
 import { InternalGtinService } from './services/internal-gtin.service';
 import { ProductCaptureService } from './services/product-capture.service';
 import { VariantLookupService } from './services/variant-lookup.service';
 
 /**
- * Artikel & Lager (Phase 2): Berechtigungen, Zusatzfelder der Variante, Lagerjournal, Suche per
- * Strichcode und Kurzerfassung. Weitere Abläufe (Wareneingang, Umlagerung, Inventur) folgen schrittweise,
- * siehe docs/spec/phase-2-artikel-lager.md.
+ * Products & stock in the commerce core: permissions, variant custom fields, barcode lookup and
+ * quick capture. Stock movements (receipts, transfers, stocktakes) live in the inventory service
+ * (ADR-0008); see docs/spec/phase-2-products-stock.md.
  */
 @VendurePlugin({
   imports: [PluginCommonModule],
-  entities: [InventoryEntry],
   providers: [VariantLookupService, InternalGtinService, ProductCaptureService],
   adminApiExtensions: {
     schema: adminApiExtensions,

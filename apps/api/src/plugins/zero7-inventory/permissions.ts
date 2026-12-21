@@ -1,8 +1,9 @@
 import { PermissionDefinition } from '@vendure/core';
 
 /**
- * Berechtigungen für Artikel & Lager (Spezifikation Phase 2, Abschnitt 7).
- * Sie werden serverseitig mit `@Allow(...)` geprüft und in den Grunddaten den Rollen zugewiesen.
+ * Permissions for products & stock (specification phase 2, section 7). Checked on the server with
+ * `@Allow(...)` and granted to the roles in the base data. The descriptions show in the
+ * (German) dashboard.
  */
 export const captureProduct = new PermissionDefinition({
   name: 'CaptureProduct',

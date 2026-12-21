@@ -1,6 +1,6 @@
 /**
- * Kanal des Onlineshops (ADR-0007). Der Standardkanal enthält alle Artikel (Laden und Kasse);
- * im Shop-Kanal liegen nur die freigegebenen. Der Code dient zugleich als Kanal-Token
- * (Header `vendure-token`); er ist ein öffentlicher Bezeichner, kein Geheimnis.
+ * Channel of the online shop (ADR-0007). The default channel holds all products (store and
+ * till); the shop channel holds only the released ones. The code doubles as channel token
+ * (header `vendure-token`); it is a public identifier, not a secret.
  */
 export const SHOP_CHANNEL_CODE = 'shop';

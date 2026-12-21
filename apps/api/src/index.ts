@@ -1,13 +1,15 @@
-import { bootstrap, runMigrations } from '@vendure/core';
+import { bootstrap } from '@vendure/core';
 import { env } from './env';
+import { migrateOrThrow } from './run-migrations';
 import { config } from './vendure-config';
 
-// Vendure aktiviert die Shutdown-Hooks selbst (sauberes Beenden bei SIGTERM).
+// Vendure enables the shutdown hooks itself (clean exit on SIGTERM).
 async function main() {
   if (env.RUN_MIGRATIONS_ON_START) {
-    await runMigrations(config);
+    await migrateOrThrow(config);
   }
-  await bootstrap(config);
+  // Raw request bodies for the signature check of the Stripe webhook (zero7-payments).
+  await bootstrap(config, { nestApplicationOptions: { rawBody: true } });
 }
 
 main().catch((err: unknown) => {

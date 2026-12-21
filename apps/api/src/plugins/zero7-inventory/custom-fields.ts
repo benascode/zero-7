@@ -5,8 +5,8 @@ import { readPurchasePrice } from './permissions';
 const de = (value: string) => [{ languageCode: LanguageCode.de, value }];
 
 /**
- * Zusätzliche Felder der Variante (Spezifikation Phase 2, Abschnitt 4).
- * Beträge in Rappen exkl. MWST (ADR-0004).
+ * Additional fields of the variant (specification phase 2, section 4).
+ * Amounts in Rappen excluding VAT (ADR-0004).
  */
 export const variantCustomFields: CustomFieldConfig[] = [
   {
@@ -18,7 +18,7 @@ export const variantCustomFields: CustomFieldConfig[] = [
     label: de('Strichcode (GTIN)'),
     description: de('Hersteller-Code oder eigener EAN-13; eindeutig pro Variante'),
     validate: (value) => {
-      // Nur «kein Code» (null) ist erlaubt; ein leerer Text würde die Eindeutigkeit blockieren
+      // Only «no code» (null) is allowed; an empty string would block the unique constraint
       if (value !== null && value !== undefined && !isValidGtin(value)) {
         return de('Ungültiger Strichcode: Länge oder Prüfziffer stimmt nicht');
       }
@@ -52,7 +52,7 @@ export const variantCustomFields: CustomFieldConfig[] = [
     nullable: true,
     min: 0,
     public: false,
-    // Für alle Mitarbeitenden lesbar; ändern kann nur, wer Artikel bearbeiten darf (Filialleitung)
+    // Readable for all staff; only those allowed to edit products can change it (store manager)
     label: de('Mindestbestand'),
     description: de('Gesamt über alle Lagerorte; leer = keine Überwachung'),
   },

@@ -1,29 +1,33 @@
-# Abhängigkeiten
+# Dependencies
 node_modules/
 .pnpm-store/
 
-# Build-Ausgaben und Caches
+# Build output and caches
 dist/
 .next/
 .turbo/
 coverage/
 *.tsbuildinfo
 
-# Lokale Umgebungsdateien (Vorlagen bleiben eingecheckt)
+# Local environment files (templates stay committed)
 .env
 .env.*
 !.env.example
 
-# Vendure: generierte GraphQL-Typen des Dashboards, lokale Uploads und Test-E-Mails
+# Vendure: generated GraphQL types of the dashboard, local uploads and test e-mails
 apps/api/src/gql/
 apps/api/static/assets/
 apps/api/static/email/test-emails/
 
-# Kubernetes On-Prem: lokale Secret-Dateien
-deploy/k8s/overlays/*/secrets.env
-deploy/k8s/overlays/*/s3.env
+# Kubernetes on-prem/OpenShift: local secret files
+kubernetes/overlays/*/secrets.env
+kubernetes/overlays/*/s3.env
+kubernetes/overlays/*/inventory.env
+kubernetes/overlays/*/notification.env
+kubernetes/overlays/*/pos.env
+kubernetes/overlays/*/smtp.env
 
-# OpenTofu / Terraform (.terraform.lock.hcl bleibt eingecheckt)
+# OpenTofu / Terraform (.terraform.lock.hcl stays committed)
 .terraform/
 *.tfstate
 *.tfstate.*
@@ -34,7 +38,17 @@ crash.log
 # Logs
 *.log
 
-# Editor / Betriebssystem
+# Docker Compose: settings with secrets, generated TLS material, deploy lock
+docker-compose/.env
+docker-compose/tls/
+docker-compose/.zero7.lock
+
+# Private keys anywhere
+*.key
+*.pem
+*.p12
+
+# Editor / operating system
 .DS_Store
 .idea/
 .vscode/

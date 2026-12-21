@@ -5,7 +5,7 @@ export interface CspOptions {
   assetOrigin?: string;
 }
 
-/** Strikte Content-Security-Policy mit Nonce (OWASP, ASVS V14). */
+/** Strict Content-Security-Policy with a nonce (OWASP, ASVS V14). */
 export function buildCsp({ nonce, isDev, apiOrigin, assetOrigin }: CspOptions): string {
   const origin = (url?: string) => (url ? new URL(url).origin : '');
   const directives: Record<string, string[]> = {
@@ -14,13 +14,25 @@ export function buildCsp({ nonce, isDev, apiOrigin, assetOrigin }: CspOptions): 
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
+      // Ignored by browsers that support strict-dynamic; a fallback for older ones.
+      'https://js.stripe.com',
       ...(isDev ? ["'unsafe-eval'"] : []),
     ],
-    'style-src': ["'self'", "'unsafe-inline'"],
-    'img-src': ["'self'", 'blob:', 'data:', origin(assetOrigin)],
+    // Production HTML has no inline styles; Next.js puts the nonce on its own style tags.
+    // The dev server injects styles without a nonce.
+    'style-src': ["'self'", ...(isDev ? ["'unsafe-inline'"] : [`'nonce-${nonce}'`])],
+    'img-src': ["'self'", 'blob:', 'data:', origin(assetOrigin), 'https://*.stripe.com'],
     'font-src': ["'self'"],
-    'connect-src': ["'self'", origin(apiOrigin), ...(isDev ? ['ws:'] : [])],
+    // Stripe's Payment Element talks to its API from the browser (checkout page).
+    'connect-src': [
+      "'self'",
+      origin(apiOrigin),
+      'https://api.stripe.com',
+      ...(isDev ? ['ws:'] : []),
+    ],
     'frame-src': ["'self'", 'https://js.stripe.com', 'https://hooks.stripe.com'],
+    'worker-src': ["'self'"],
+    'manifest-src': ["'self'"],
     'object-src': ["'none'"],
     'base-uri': ["'self'"],
     'form-action': ["'self'"],

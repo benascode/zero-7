@@ -1,8 +1,0 @@
-# Secrets aus einem externen Tresor über den External Secrets Operator (ESO).
-# Der Tresor ist austauschbar: Azure Key Vault, Google Secret Manager, AWS Secrets Manager,
-# HashiCorp Vault/OpenBao on-prem. Der ClusterSecretStore "zero7-store" kommt aus dem Overlay.
-apiVersion: kustomize.config.k8s.io/v1alpha1
-kind: Component
-
-resources:
-  - externalsecret.yaml

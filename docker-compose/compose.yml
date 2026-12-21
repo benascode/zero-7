@@ -1,0 +1,453 @@
+# Production stack for a single host (Docker Engine with Compose v2).
+# Caddy terminates TLS with Let's Encrypt and routes the three hosts; everything else
+# is only reachable on the internal network (api, worker and notification also get
+# outbound access for SMTP/OTLP). Deploy with: zero7ctl deploy compose
+#
+# Settings and secrets: copy .env.example to .env (mode 0600, never committed).
+name: zero7-prod
+
+x-api: &api
+  image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-api:${ZERO7_TAG:?set ZERO7_TAG}${ZERO7_API_DIGEST:-}
+  pull_policy: ${ZERO7_PULL_POLICY:-missing}
+  restart: unless-stopped
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  # Writable scratch space for the nonroot user (uid 65532, distroless) on a read-only root filesystem.
+  tmpfs:
+    - /tmp:uid=65532,gid=65532,mode=0700
+    - /app/static/assets:uid=65532,gid=65532,mode=0700
+    - /app/static/email/test-emails:uid=65532,gid=65532,mode=0700
+  volumes:
+    - ./tls/ca.crt:/tls/ca.crt:ro
+  # egress: outbound SMTP, OTLP and external S3; databases and the broker stay on backend only.
+  networks: [backend, egress]
+  environment: &api-env
+    APP_ENV: prod
+    NODE_ENV: production
+    VENDURE_DISABLE_TELEMETRY: 'true'
+    RUN_MIGRATIONS_ON_START: 'false'
+    DB_HOST: postgres
+    DB_PORT: '5432'
+    DB_NAME: zero7
+    DB_USERNAME: zero7
+    DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    DB_SSL: 'true'
+    DB_SSL_CA_FILE: /tls/ca.crt
+    REDIS_HOST: redis
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET}
+    SUPERADMIN_USERNAME: superadmin
+    SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?set SUPERADMIN_PASSWORD}
+    ASSET_STORAGE: s3
+    S3_ENDPOINT: http://s3:8333
+    S3_FORCE_PATH_STYLE: 'true'
+    S3_BUCKET: zero7-assets
+    S3_REGION: us-east-1
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+    PUBLIC_API_URL: https://${API_HOST:?set API_HOST}
+    SHOP_URL: https://${SHOP_HOST:?set SHOP_HOST}
+    ASSET_URL_PREFIX: https://${API_HOST}/assets/
+    CORS_ORIGINS: https://${SHOP_HOST},https://${POS_HOST:?set POS_HOST}
+    SMTP_HOST: ${SMTP_HOST:-}
+    EMAIL_DISABLED: ${EMAIL_DISABLED:-false}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    EMAIL_FROM: ${EMAIL_FROM:-}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    NATS_URL: tls://nats:4222
+    NATS_TLS_CA_FILE: /tls/ca.crt
+    NATS_USER: commerce
+    NATS_PASSWORD: ${NATS_COMMERCE_PASSWORD:?set NATS_COMMERCE_PASSWORD}
+    STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    PAYMENT_DEMO: ${PAYMENT_DEMO:-false}
+
+# The NestJS services (ADR-0008) share hardening and settings.
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  tmpfs: ['/tmp:uid=65532,gid=65532,mode=0700']
+  networks: [backend]
+  volumes:
+    - ./tls/ca.crt:/tls/ca.crt:ro
+  healthcheck:
+    test:
+      [
+        'CMD',
+        '/nodejs/bin/node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+      ]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+
+x-service-env: &service-env
+  APP_ENV: prod
+  NODE_ENV: production
+  DB_HOST: postgres
+  DB_SSL: 'true'
+  DB_SSL_CA_FILE: /tls/ca.crt
+  NATS_URL: tls://nats:4222
+  NATS_TLS_CA_FILE: /tls/ca.crt
+  COMMERCE_ADMIN_API_URL: http://api:3000/admin-api
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+      SHOP_HOST: ${SHOP_HOST}
+      API_HOST: ${API_HOST}
+      POS_HOST: ${POS_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    networks: [edge, backend]
+    depends_on:
+      api: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+      pos: { condition: service_healthy }
+      shop: { condition: service_started }
+      pos-app: { condition: service_started }
+
+  postgres:
+    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    restart: unless-stopped
+    environment:
+      # Bootstrap superuser, only used by db-setup; every app has its own login (setup.sql).
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+    # TLS with the certificate from `zero7ctl compose certs` (tls/). PostgreSQL only accepts
+    # a key owned by its own user, so it is copied with the right owner before start.
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        install -d -m 700 -o postgres /run/pg-tls &&
+        install -m 600 -o postgres /tls/server.key /tls/server.crt /run/pg-tls/ &&
+        exec docker-entrypoint.sh postgres -c ssl=on
+        -c ssl_cert_file=/run/pg-tls/server.crt -c ssl_key_file=/run/pg-tls/server.key
+        -c ssl_min_protocol_version=TLSv1.3
+    tmpfs: [/run/pg-tls]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./tls/server.crt:/tls/server.crt:ro
+      - ./tls/server.key:/tls/server.key:ro
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    healthcheck:
+      # Over TCP: during first-time initialisation the entrypoint runs a temporary
+      # server on the Unix socket only, which a socket check would already accept.
+      test: ['CMD', 'pg_isready', '--host=127.0.0.1', '--username=postgres', '--dbname=postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:8.12.2-alpine3.23@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes: [redisdata:/data]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  s3:
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    restart: unless-stopped
+    command:
+      [
+        'server',
+        '-s3',
+        '-dir=/data',
+        '-s3.port=8333',
+        '-s3.config=/etc/seaweedfs/s3.json',
+        '-master.volumeSizeLimitMB=1024',
+      ]
+    configs:
+      - source: s3-config
+        target: /etc/seaweedfs/s3.json
+    volumes: [s3data:/data]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+
+  # Event bus for the services (ADR-0008); JetStream persists streams on disk.
+  nats:
+    image: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
+    restart: unless-stopped
+    command: ['--config', '/etc/nats/nats.conf']
+    environment:
+      NATS_PASSWORD_COMMERCE: ${NATS_COMMERCE_PASSWORD:?set NATS_COMMERCE_PASSWORD}
+      NATS_PASSWORD_INVENTORY: ${NATS_INVENTORY_PASSWORD:?set NATS_INVENTORY_PASSWORD}
+      NATS_PASSWORD_NOTIFICATION: ${NATS_NOTIFICATION_PASSWORD:?set NATS_NOTIFICATION_PASSWORD}
+      NATS_PASSWORD_POS: ${NATS_POS_PASSWORD:?set NATS_POS_PASSWORD}
+    volumes:
+      - ./nats.conf:/etc/nats/nats.conf:ro
+      - ./tls/server.crt:/etc/nats/tls/server.crt:ro
+      - ./tls/server.key:/etc/nats/tls/server.key:ro
+      - natsdata:/data
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    # The key file (0600) belongs to the user who deploys; nats runs as root without
+    # capabilities and needs this one to read it. It sees only the files mounted here.
+    cap_add: [DAC_READ_SEARCH]
+    networks: [backend]
+
+  # One database and login per app: commerce (zero7) and each service
+  # (kubernetes/base/db/setup.sql); idempotent.
+  db-setup:
+    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    restart: 'no'
+    # One psql run per service (setup.sql is idempotent); passwords only via env (never argv).
+    entrypoint: ['sh', '-ec']
+    command:
+      - |
+        SERVICE_PASSWORD="$$DB_PASSWORD" psql --no-psqlrc -v service=zero7 -f /setup.sql
+        SERVICE_PASSWORD="$$INVENTORY_DB_PASSWORD" psql --no-psqlrc -v service=inventory -f /setup.sql
+        SERVICE_PASSWORD="$$NOTIFICATION_DB_PASSWORD" psql --no-psqlrc -v service=notification -f /setup.sql
+        SERVICE_PASSWORD="$$POS_DB_PASSWORD" psql --no-psqlrc -v service=pos -f /setup.sql
+    environment:
+      PGHOST: postgres
+      PGDATABASE: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /tls/ca.crt
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?set INVENTORY_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD}
+      POS_DB_PASSWORD: ${POS_DB_PASSWORD:?set POS_DB_PASSWORD}
+    volumes:
+      - ../kubernetes/base/db/setup.sql:/setup.sql:ro
+      - ./tls/ca.crt:/tls/ca.crt:ro
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  inventory-migrate:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-inventory:${ZERO7_TAG}${ZERO7_INVENTORY_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    restart: 'no'
+    healthcheck: { disable: true }
+    command: ['dist/migrate.js']
+    environment:
+      <<: *service-env
+      DB_NAME: inventory
+      DB_USERNAME: inventory
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
+
+  inventory:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-inventory:${ZERO7_TAG}${ZERO7_INVENTORY_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    environment:
+      <<: *service-env
+      DB_NAME: inventory
+      DB_USERNAME: inventory
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      NATS_USER: inventory
+      NATS_PASSWORD: ${NATS_INVENTORY_PASSWORD:?set NATS_INVENTORY_PASSWORD}
+      OTEL_SERVICE_NAME: zero7-inventory
+    depends_on:
+      inventory-migrate: { condition: service_completed_successfully }
+      nats: { condition: service_started }
+
+  pos-migrate:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-pos:${ZERO7_TAG}${ZERO7_POS_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    restart: 'no'
+    healthcheck: { disable: true }
+    command: ['dist/migrate.js']
+    environment:
+      <<: *service-env
+      DB_NAME: pos
+      DB_USERNAME: pos
+      DB_PASSWORD: ${POS_DB_PASSWORD}
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
+
+  # Registers, cash sessions, receipts and the append-only cash journal.
+  pos:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-pos:${ZERO7_TAG}${ZERO7_POS_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    environment:
+      <<: *service-env
+      DB_NAME: pos
+      DB_USERNAME: pos
+      DB_PASSWORD: ${POS_DB_PASSWORD}
+      NATS_USER: pos
+      NATS_PASSWORD: ${NATS_POS_PASSWORD:?set NATS_POS_PASSWORD}
+      OTEL_SERVICE_NAME: zero7-pos
+    depends_on:
+      pos-migrate: { condition: service_completed_successfully }
+      nats: { condition: service_started }
+
+  notification-migrate:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-notification:${ZERO7_TAG}${ZERO7_NOTIFICATION_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    restart: 'no'
+    healthcheck: { disable: true }
+    command: ['dist/migrate.js']
+    environment:
+      <<: *service-env
+      DB_NAME: notification
+      DB_USERNAME: notification
+      DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
+
+  # Order confirmations and reorder notices from events; no public port.
+  notification:
+    <<: *service
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-notification:${ZERO7_TAG}${ZERO7_NOTIFICATION_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    networks: [backend, egress] # outbound SMTP
+    environment:
+      <<: *service-env
+      DB_NAME: notification
+      DB_USERNAME: notification
+      DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      SMTP_HOST: ${SMTP_HOST:-}
+      EMAIL_DISABLED: ${EMAIL_DISABLED:-false}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      REORDER_EMAIL_TO: ${REORDER_EMAIL_TO:-}
+      NATS_USER: notification
+      NATS_PASSWORD: ${NATS_NOTIFICATION_PASSWORD:?set NATS_NOTIFICATION_PASSWORD}
+      OTEL_SERVICE_NAME: zero7-notification
+    depends_on:
+      notification-migrate: { condition: service_completed_successfully }
+      nats: { condition: service_started }
+
+  # Runs the database migrations once before api and worker start (ADR-0003).
+  migrate:
+    <<: *api
+    restart: 'no'
+    healthcheck: { disable: true }
+    command: ['dist/migrate.js']
+    environment:
+      <<: *api-env
+      OTEL_SERVICE_NAME: zero7-migrate
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
+
+  api:
+    <<: *api
+    command: ['--require', './dist/instrumentation.js', 'dist/index.js']
+    environment:
+      <<: *api-env
+      OTEL_SERVICE_NAME: zero7-api
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      s3: { condition: service_started }
+      nats: { condition: service_started }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          '/nodejs/bin/node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    <<: *api
+    # No HTTP server in the worker: the image's health check does not apply.
+    healthcheck: { disable: true }
+    command: ['--require', './dist/instrumentation.js', 'dist/index-worker.js']
+    environment:
+      <<: *api-env
+      OTEL_SERVICE_NAME: zero7-worker
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      nats: { condition: service_started }
+
+  shop:
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-shop:${ZERO7_TAG}${ZERO7_SHOP_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700
+      - /app/apps/shop/.next/cache:uid=65532,gid=65532,mode=0700
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [backend]
+    environment:
+      NEXT_PUBLIC_SITE_URL: https://${SHOP_HOST}
+      NEXT_PUBLIC_VENDURE_API_URL: https://${API_HOST}/shop-api
+      # Server rendering talks to the API on the internal network.
+      VENDURE_SHOP_API_URL: http://api:3000/shop-api
+      ASSET_HOST: ${API_HOST}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+      # Operator for imprint, privacy policy and terms; the shop refuses to start without name and e-mail.
+      STORE_LEGAL_NAME: ${STORE_LEGAL_NAME:?set STORE_LEGAL_NAME}
+      STORE_EMAIL: ${STORE_EMAIL:?set STORE_EMAIL}
+      STORE_PHONE: ${STORE_PHONE:-}
+      STORE_UID: ${STORE_UID:-}
+      STORE_REPRESENTATIVE: ${STORE_REPRESENTATIVE:-}
+
+  pos-app:
+    image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-pos-app:${ZERO7_TAG}${ZERO7_POS_APP_DIGEST:-}
+    pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ['/tmp:uid=65532,gid=65532,mode=0700']
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [backend]
+
+configs:
+  s3-config:
+    content: |
+      {"identities":[{"name":"zero7","credentials":[{"accessKey":"${S3_ACCESS_KEY_ID}","secretKey":"${S3_SECRET_ACCESS_KEY}"}],"actions":["Admin:zero7-assets","Read:zero7-assets","Write:zero7-assets","List:zero7-assets","Tagging:zero7-assets"]}]}
+
+networks:
+  edge: {}
+  # No inbound ports; only for services that must reach SMTP/OTLP/S3 outside the host.
+  egress: {}
+  backend:
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  natsdata:
+  caddy-data:
+  caddy-config:

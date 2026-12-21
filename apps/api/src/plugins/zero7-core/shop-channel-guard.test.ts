@@ -14,14 +14,14 @@ function run(req: { query?: Record<string, unknown>; headers?: Record<string, un
 }
 
 describe('shopChannelGuard', () => {
-  it('lässt Anfragen mit dem Token des Shop-Kanals durch (Header oder Query)', () => {
+  it('lets requests with the shop channel token pass (header or query)', () => {
     expect(run({ headers: { 'vendure-token': 'shop' } }).next).toHaveBeenCalledOnce();
     expect(run({ query: { 'vendure-token': 'shop' } }).next).toHaveBeenCalledOnce();
   });
 
   it.each([
     ['ohne Token', {}],
-    ['mit fremdem Token', { headers: { 'vendure-token': 'l3cppvmv6dxwpbqcwefk' } }],
+    ['mit fremdem Token', { headers: { 'vendure-token': 'default-channel' } }],
     [
       'Query übersteuert den Header',
       { headers: { 'vendure-token': 'shop' }, query: { 'vendure-token': 'x' } },

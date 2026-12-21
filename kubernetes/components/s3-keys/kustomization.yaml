@@ -1,0 +1,15 @@
+# API and worker read S3 keys from the Secret "zero7-s3-credentials".
+# Not needed on AWS: there an IAM role through IRSA / Pod Identity works without keys.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target:
+      kind: Deployment
+      name: zero7-(api|worker)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: zero7-s3-credentials

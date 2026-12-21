@@ -5,7 +5,7 @@ import { normalizeCaptureInput, optionCode, optionKey } from './capture-input';
 const base = { gtin: '4006381333931', price: 2990 };
 
 describe('normalizeCaptureInput', () => {
-  it('nimmt einen neuen Artikel mit den Pflichtfeldern an und räumt Texte auf', () => {
+  it('accepts a new product with the required fields and tidies texts', () => {
     expect(
       normalizeCaptureInput({
         ...base,
@@ -25,19 +25,19 @@ describe('normalizeCaptureInput', () => {
     });
   });
 
-  it('speichert einen UPC-A als EAN-13 mit führender Null', () => {
+  it('stores a UPC-A as EAN-13 with a leading zero', () => {
     expect(normalizeCaptureInput({ ...base, gtin: '036000291452', productId: 7 }).gtin).toBe(
       '0036000291452',
     );
   });
 
-  it('lässt den Strichcode weg, wenn keiner angegeben ist (eigener Code folgt)', () => {
+  it('omits the barcode when none is given (an own code follows)', () => {
     for (const gtin of [undefined, null, '', '  ']) {
       expect(normalizeCaptureInput({ price: 500, gtin, productId: 7 })).not.toHaveProperty('gtin');
     }
   });
 
-  it('nimmt eine weitere Variante eines bestehenden Artikels an', () => {
+  it('accepts another variant of an existing product', () => {
     expect(normalizeCaptureInput({ ...base, productId: 7, size: '68' })).toEqual({
       ...base,
       productId: 7,
@@ -63,7 +63,7 @@ describe('normalizeCaptureInput', () => {
 });
 
 describe('optionCode', () => {
-  it('bildet einen stabilen Code aus der Bezeichnung', () => {
+  it('builds a stable code from the name', () => {
     expect(optionCode('Gr. 62/68')).toBe('gr-62-68');
     expect(optionCode('Hellblau')).toBe(optionCode(' hellblau '));
     expect(optionCode('Grün')).toBe('grun');
@@ -71,7 +71,7 @@ describe('optionCode', () => {
 });
 
 describe('optionKey', () => {
-  it('setzt nur Gross-/Kleinschreibung und Leerzeichen gleich', () => {
+  it('treats only case and whitespace as equal', () => {
     expect(optionKey(' Blau ')).toBe(optionKey('blau'));
     expect(optionKey('62/68')).not.toBe(optionKey('62-68'));
   });

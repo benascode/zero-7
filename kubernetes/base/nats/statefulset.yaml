@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zero7-nats
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-nats
+    app.kubernetes.io/component: event-bus
+spec:
+  serviceName: zero7-nats
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-nats
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zero7-nats
+        app.kubernetes.io/component: event-bus
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: nats
+          image: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
+          args: ['--config', '/etc/nats/nats.conf']
+          # The login passwords of the services, from each service's own secret.
+          env:
+            - name: NATS_PASSWORD_COMMERCE
+              valueFrom: { secretKeyRef: { name: zero7-api-secrets, key: NATS_PASSWORD } }
+            - name: NATS_PASSWORD_INVENTORY
+              valueFrom: { secretKeyRef: { name: zero7-inventory-secrets, key: NATS_PASSWORD } }
+            - name: NATS_PASSWORD_NOTIFICATION
+              valueFrom: { secretKeyRef: { name: zero7-notification-secrets, key: NATS_PASSWORD } }
+            - name: NATS_PASSWORD_POS
+              valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: NATS_PASSWORD } }
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: monitor
+              containerPort: 8222
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+          startupProbe:
+            httpGet: { path: /healthz, port: monitor }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: '/healthz?js-enabled-only=true', port: monitor }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: '/healthz?js-enabled-only=true', port: monitor }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nats
+              readOnly: true
+            - name: tls
+              mountPath: /etc/nats/tls
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: zero7-nats
+        - name: tls
+          secret:
+            secretName: zero7-nats-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic';
 
-/** Health-Check für Container Apps (Liveness/Readiness). */
+/** Health check for liveness/readiness probes. */
 export function GET() {
   return Response.json({ status: 'ok' });
 }

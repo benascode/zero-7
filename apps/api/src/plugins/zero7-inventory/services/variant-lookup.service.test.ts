@@ -27,7 +27,7 @@ function setup(matches: Row[]) {
 }
 
 describe('VariantLookupService.findByGtin', () => {
-  it('sucht mit allen Schreibweisen des Codes und lädt den Treffer über den Service', async () => {
+  it('searches all spellings of the code and loads the hit through the service', async () => {
     const { service, queryBuilder, findOne } = setup([
       { id: 7, customFields: { gtin: '0036000291452' } },
     ]);
@@ -46,7 +46,7 @@ describe('VariantLookupService.findByGtin', () => {
     expect(variant).toMatchObject({ id: 7 });
   });
 
-  it('bevorzugt bei mehreren Schreibweisen die exakt gescannte, sonst die älteste Variante', async () => {
+  it('prefers the exactly scanned spelling, else the oldest variant', async () => {
     const rows = [
       { id: 3, customFields: { gtin: '036000291452' } },
       { id: 9, customFields: { gtin: '0036000291452' } },
@@ -59,13 +59,13 @@ describe('VariantLookupService.findByGtin', () => {
     });
   });
 
-  it('liefert undefined bei unbekanntem Code', async () => {
+  it('returns undefined for an unknown code', async () => {
     const { service, findOne } = setup([]);
     await expect(service.findByGtin(ctx, '4006381333931')).resolves.toBeUndefined();
     expect(findOne).not.toHaveBeenCalled();
   });
 
-  it('lehnt ungültige Codes ab, ohne die Datenbank zu fragen', async () => {
+  it('rejects invalid codes without asking the database', async () => {
     const { service, queryBuilder } = setup([]);
     await expect(service.findByGtin(ctx, '4006381333932')).rejects.toBeInstanceOf(UserInputError);
     expect(queryBuilder.getMany).not.toHaveBeenCalled();

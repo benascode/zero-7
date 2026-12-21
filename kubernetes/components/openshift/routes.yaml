@@ -1,0 +1,103 @@
+# One route per host; hostnames are set in the overlay. Edge TLS with the router's
+# certificate (or a cert-manager certificate through the route's tls fields).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-shop
+  namespace: zero7
+  annotations:
+    haproxy.router.openshift.io/rate-limit-connections: 'true'
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: '100'
+spec:
+  host: www.example.ch
+  to: { kind: Service, name: zero7-shop }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-api
+  namespace: zero7
+  annotations:
+    haproxy.router.openshift.io/rate-limit-connections: 'true'
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: '100'
+spec:
+  host: api.example.ch
+  to: { kind: Service, name: zero7-api }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+# The till reaches the admin API under its own host (same-origin session cookie, no CORS).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-pos-app-admin-api
+  namespace: zero7
+spec:
+  host: kasse.example.ch
+  path: /admin-api
+  to: { kind: Service, name: zero7-api }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-pos-app
+  namespace: zero7
+spec:
+  host: kasse.example.ch
+  to: { kind: Service, name: zero7-pos-app }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+# Inventory service under the API host and under the till host (same origin as the till).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-inventory-api
+  namespace: zero7
+spec:
+  host: api.example.ch
+  path: /inventory
+  to: { kind: Service, name: zero7-inventory }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-inventory-pos
+  namespace: zero7
+spec:
+  host: kasse.example.ch
+  path: /inventory
+  to: { kind: Service, name: zero7-inventory }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+# Pos service under the API host and under the till host (same origin as the till).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-pos-service-api
+  namespace: zero7
+spec:
+  host: api.example.ch
+  path: /pos
+  to: { kind: Service, name: zero7-pos }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: zero7-pos-service-pos
+  namespace: zero7
+spec:
+  host: kasse.example.ch
+  path: /pos
+  to: { kind: Service, name: zero7-pos }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }

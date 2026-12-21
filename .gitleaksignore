@@ -1,0 +1,2 @@
+# Historic test fixture (a made-up Vendure channel token, replaced since); not a secret.
+894d2373a5051936e7796b955d04c2cf07b5cb36:apps/api/src/plugins/zero7-core/shop-channel-guard.test.ts:generic-api-key:24

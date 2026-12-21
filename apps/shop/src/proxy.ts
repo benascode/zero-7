@@ -2,20 +2,24 @@ import createMiddleware from 'next-intl/middleware';
 import type { NextRequest } from 'next/server';
 import { routing } from './i18n/routing';
 import { buildCsp } from './lib/csp';
+import { env } from './lib/env';
 
 const handleI18nRouting = createMiddleware(routing);
 
 /**
- * Pro Request: Nonce erzeugen, strikte CSP setzen, dann Sprach-Routing.
- * Next.js liest die Nonce aus dem CSP-Request-Header und versieht eigene Skripte damit.
+ * Per request: create a nonce, set a strict CSP, then route by language.
+ * Next.js reads the nonce from the CSP request header and adds it to its own scripts.
  */
 export default function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const csp = buildCsp({
     nonce,
-    isDev: process.env.NODE_ENV === 'development',
-    apiOrigin: process.env.NEXT_PUBLIC_VENDURE_API_URL,
-    assetOrigin: process.env.ASSET_HOST ? `https://${process.env.ASSET_HOST}` : undefined,
+    isDev: env().NODE_ENV === 'development',
+    apiOrigin: env().NEXT_PUBLIC_VENDURE_API_URL,
+    // Assets come from the API by default (Vendure asset server); ASSET_HOST for a CDN.
+    assetOrigin: env().ASSET_HOST
+      ? `https://${env().ASSET_HOST}`
+      : env().NEXT_PUBLIC_VENDURE_API_URL,
   });
 
   request.headers.set('x-nonce', nonce);
@@ -27,6 +31,6 @@ export default function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Alles ausser API-Routen, Next-Interna und Dateien mit Endung
+  // Everything except API routes, Next internals and files with an extension
   matcher: ['/((?!api|_next|_vercel|.*\\..*).*)'],
 };

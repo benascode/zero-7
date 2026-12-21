@@ -4,8 +4,8 @@ import createNextIntlPlugin from 'next-intl/plugin';
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 /**
- * Sicherheits-Header für alle Seiten. Die Content-Security-Policy wird pro Request
- * mit Nonce in src/proxy.ts gesetzt.
+ * Security headers for all pages. The Content-Security-Policy is set per request with a nonce
+ * in src/proxy.ts.
  */
 const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
   async redirects() {
-    // 301 von alten Squarespace-URLs (vollständige Liste in Phase „Shop & Website“)
+    // 301 from the old Squarespace URLs (full list with the shop & website phase)
     return [
       { source: '/cart', destination: '/warenkorb', permanent: true },
       { source: '/contact', destination: '/kontakt', permanent: true },

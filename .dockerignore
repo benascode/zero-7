@@ -1,5 +1,5 @@
-# Build-Kontext ist der Repo-Root (siehe apps/*/Dockerfile).
-# Nichts Lokales, keine Secrets und keine fremden Build-Ausgaben ins Image.
+# The build context is the repository root (see dockerfiles/).
+# Nothing local, no secrets and no foreign build output in the image.
 .git
 **/node_modules
 .pnpm-store
@@ -9,7 +9,7 @@
 **/coverage
 **/*.tsbuildinfo
 
-# Lokale Umgebungs- und Secret-Dateien
+# Local environment and secret files
 **/.env
 **/.env.*
 !**/.env.example
@@ -18,15 +18,24 @@
 **/*.tfstate
 **/*.tfstate.*
 **/*.tfvars
+**/*.tfvars.json
 **/.terraform
+**/*.key
+**/*.pem
+**/*.p12
 
-# Vendure: lokale Uploads und Test-E-Mails
+# Vendure: local uploads and test e-mails
 apps/api/static/assets
 apps/api/static/email/test-emails
 
-# Für die Images nicht nötig
-deploy
-infra
+# Not needed in the images (deployment trees hold local secrets and TLS keys)
+docker-compose
+kubernetes
+tofu
+go
+ci
+lint
+.github
 docs
 **/*.log
 .vscode

@@ -1,31 +1,38 @@
-# Sicherheit
+# Security
 
-## Schwachstellen melden
+## Reporting a vulnerability
 
-Bitte nicht als öffentliches Issue. Stattdessen als vertrauliches Issue in GitLab („This issue is confidential“)
-oder direkt an den verantwortlichen Entwickler. Wir bestätigen innerhalb von 3 Arbeitstagen.
+Please do not open a public issue. Report it privately to the maintainer, preferably through a
+[GitHub security advisory](../../security/advisories/new) of this repository. We confirm receipt within 3 working
+days.
 
-## Grundsätze
+## Principles
 
-| Bereich     | Umsetzung                                                                                                                                                               |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Zahlungen   | PCI DSS SAQ A: keine Kartendaten im System, nur gehostete Felder und zertifizierte Terminals                                                                            |
-| Datenschutz | revDSG; nur Schweizer Regionen (Azure CH North, GCP europe-west6, AWS eu-central-2) oder eigenes RZ; Telemetrie von Vendure/Next aus                                    |
-| Secrets     | Tresor der Plattform (Key Vault, Secret Manager, Secrets Manager, Vault) via External Secrets Operator; Workload Identity statt Schlüssel; OpenTofu-State verschlüsselt |
-| Netzwerk    | Datenbank ohne öffentlichen Zugang; TLS mit Zertifikatsprüfung; NetworkPolicies (Default Deny); Rate Limiting im Ingress                                                |
-| Kubernetes  | Pod Security Standard „restricted“, Read-only-Dateisystem, keine Capabilities, eigene ServiceAccounts                                                                   |
-| Anwendung   | zod-validierte Konfiguration; strikte CSP mit Nonce im Shop; Security-Header auf allen Apps                                                                             |
-| API         | Introspection und Playground ausserhalb der Entwicklung aus; RBAC serverseitig                                                                                          |
-| Lieferkette | Lockfile, `minimumReleaseAge` 3 Tage, erlaubte Install-Skripte, Renovate, Audit, Trivy, GitLab SAST und Secret Detection                                                |
-| Container   | Laufen nicht als root; Trivy-Prüfung, SBOM, Provenance                                                                                                                  |
+| Area         | Implementation                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Payments     | PCI DSS SAQ A: no card data in the system, only Stripe's Payment Element (iframe from js.stripe.com) and certified terminals; the API creates the payment intent from the order total and settles an order only after checking amount, currency, order code, channel and status with Stripe; webhooks are accepted only with a valid signature; demo payment refused next to live keys                                                                                              |
+| Privacy      | revFADP; Swiss regions only (Azure Switzerland North, GCP europe-west6, AWS eu-central-2) or own data centre; telemetry of Vendure, Next.js and Turborepo off                                                                                                                                                                                                                                                                                                                       |
+| Secrets      | Platform vault (Key Vault, Secret Manager, Secrets Manager, Vault/OpenBao) through the External Secrets Operator; workload identity instead of keys; OpenTofu state encrypted                                                                                                                                                                                                                                                                                                       |
+| Network      | Databases without public access; TLS with certificate checks; NetworkPolicies (default deny); rate limiting in the ingress; cluster API limited to `api_allowed_cidrs`                                                                                                                                                                                                                                                                                                              |
+| Kubernetes   | Pod Security Standard `restricted`, read-only root file system, no capabilities, one ServiceAccount per service                                                                                                                                                                                                                                                                                                                                                                     |
+| Services     | One database and login per service (ADR-0008); events only through outbox/inbox; staff permissions checked on the server for every request ; a staff sign-out or role change drops the services' session cache at once (`commerce.staff.changed`)                                                                                                                                                                                                                                   |
+| Application  | zod-validated settings; strict CSP with a nonce in the shop; security headers on every app (Caddy, nginx, API); the till's CSP adds only `wasm-unsafe-eval` (not `unsafe-eval`) for the camera's barcode reader, served from its own origin; introspection and debug details off outside development                                                                                                                                                                                |
+| Event bus    | NATS only over TLS (private CA, created and renewed by `zero7ctl`); one login per service that may publish only its own events, manage only its own stream and read only its own consumers, with a per-login reply inbox                                                                                                                                                                                                                                                            |
+| Cash journal | Append-only, hash chain with a verify endpoint; gap-free receipt numbers                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Registers    | Each device is paired with one register by a one-time code from store management (15 minutes, single use); the device keeps a random token in an HttpOnly cookie, the service stores only its hash; sessions and receipts are refused from any other device (spec A2)                                                                                                                                                                                                               |
+| Supply chain | Lockfile, `minimumReleaseAge` 3 days, allow-listed install scripts, versions pinned by hand (no bots), actions pinned by commit SHA, images by digest; `pnpm audit` and govulncheck ; images signed with cosign (project key, no transparency log entry), `zero7ctl deploy` verifies them and rolls out the verified digests; GitOps releases are rendered by the Release workflow after the same check (ruleset `protect-gitops`: release branches cannot be deleted or rewritten) |
+| Containers   | Distroless or nginx-unprivileged, non-root; every image scanned with Trivy, every fixable finding must be fixed (`--ignore-unfixed --exit-code 1`); SBOM and provenance on GHCR                                                                                                                                                                                                                                                                                                     |
+| Tests        | gitleaks over the whole history, Trivy configuration scan, ZAP baseline against the running stack in CI                                                                                                                                                                                                                                                                                                                                                                             |
 
-## Bekannte Ausnahmen
+## Known exceptions
 
-- `pnpm.overrides` in `package.json` hebt `nodemailer`, `@graphql-tools/utils` und `graphql-scalars` über die von
-  Vendure 3.8 vorgegebenen Versionen, um bekannte Schwachstellen (hoch) zu schliessen. Bei jedem Vendure-Update prüfen,
-  ob die Overrides noch nötig sind, und den SMTP-Versand in Staging testen.
-- Images sind noch nicht signiert und der Deploy prüft keine Signatur. Sigstore/cosign (keyless) schreibt den
-  Projektpfad in ein öffentliches Transparenzlog; für das private Repository ist das noch zu entscheiden.
-- Der Trivy-Konfigurationsscan (`trivy-config`) warnt nur; offene Befunde siehe `infra/README.md`.
-- Eine vorgelagerte WAF mit OWASP-Regelsatz (Cloudflare, Cloud Armor, AWS WAF, Front Door Premium) ist optional und
-  pro Plattform zu entscheiden (ADR-0006).
+- `overrides` in `pnpm-workspace.yaml` raise several transitive dependencies (mostly from Vendure 3.9) above the
+  versions Vendure asks for, to close known vulnerabilities. On every Vendure update check whether each entry is
+  still needed and test e-mail sending in staging.
+- Trivy findings without a fix (Debian packages in the base images) are reported but do not fail the build.
+- Accepted Trivy configuration findings are listed with a reason in `.trivyignore.yaml` (or inline with
+  `#trivy:ignore` where only one resource is affected); every severity is enforced, LOW included.
+- Accepted ZAP alerts are listed in `ci/zap-rules.tsv` and `ci/zap-rules-dashboard.tsv`. The Vendure dashboard needs
+  `style-src 'unsafe-inline'`.
+- An upstream WAF with an OWASP rule set (Cloudflare, Cloud Armor, AWS WAF, Front Door Premium) is optional and
+  decided per platform (ADR-0006).

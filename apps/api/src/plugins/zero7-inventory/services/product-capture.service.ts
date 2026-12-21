@@ -1,6 +1,4 @@
 import { Injectable } from '@nestjs/common';
-// Kein «import type»: Nest braucht die Klassen zur Laufzeit für die Dependency Injection.
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import {
   ChannelService,
   FacetValue,
@@ -22,19 +20,17 @@ import {
 } from '@vendure/core';
 import { normalizeCaptureInput, optionCode, optionKey } from './capture-input';
 import type { CaptureData, CaptureProductInput } from './capture-input';
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import { InternalGtinService } from './internal-gtin.service';
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import { VariantLookupService } from './variant-lookup.service';
 
 const lang = LanguageCode.de;
 
-/** Facette, aus deren Werten die Kategorien (Collections) gebildet werden. */
+/** Facet whose values form the categories (collections). */
 const CATEGORY_FACET_CODE = 'category';
-/** Steuerkategorie, wenn weder eine gewählt noch eine als Standard markiert ist. */
+/** Tax category when none is chosen and none is marked as default. */
 const FALLBACK_TAX_CATEGORY = 'Normalsatz';
 
-/** Die zwei Optionsgruppen der Kurzerfassung. */
+/** The two option groups of the quick capture. */
 const OPTION_KINDS = [
   { kind: 'size', label: 'Grösse' },
   { kind: 'color', label: 'Farbe' },
@@ -43,18 +39,18 @@ type OptionKind = (typeof OPTION_KINDS)[number]['kind'];
 
 const valueOf = (data: CaptureData, kind: OptionKind) => (kind === 'size' ? data.size : data.color);
 
-/** Erkennt die Gruppe am Code: «size» (Kurzerfassung) oder «<artikel>-size» (Dashboard). */
+/** Recognises the group by its code: «size» (quick capture) or «<product>-size» (dashboard). */
 function kindOf(group: ProductOptionGroup): OptionKind | undefined {
   return OPTION_KINDS.find(({ kind }) => group.code === kind || group.code.endsWith(`-${kind}`))
     ?.kind;
 }
 
 /**
- * Kurzerfassung (Spezifikation Phase 2, Abschnitt 5.1): legt einen Artikel mit einer Variante an
- * oder hängt eine weitere Variante an einen bestehenden Artikel.
+ * Quick capture (specification phase 2, section 5.1): creates a product with one variant or adds
+ * another variant to an existing product.
  *
- * Der Artikel entsteht nur im Standardkanal und ist damit ein Entwurf (ADR-0007): an der Kasse
- * verkaufbar, im Onlineshop erst nach der Freigabe sichtbar.
+ * The product is created in the default channel only and is therefore a draft (ADR-0007): it can
+ * be sold at the till, but shows up in the online shop only after release.
  */
 @Injectable()
 export class ProductCaptureService {
@@ -70,12 +66,12 @@ export class ProductCaptureService {
     private readonly internalGtinService: InternalGtinService,
   ) {}
 
-  /** Muss in einer Transaktion laufen (Resolver: `@Transaction()`), damit nichts Halbes zurückbleibt. */
+  /** Must run in a transaction (resolver: `@Transaction()`) so nothing half-done remains. */
   async capture(
     ctx: RequestContext,
     input: CaptureProductInput,
   ): Promise<Translated<ProductVariant>> {
-    // Nur im Standardkanal: In einem anderen Kanal entstünde der Artikel dort statt als Entwurf
+    // Default channel only: in another channel the product would be created there, not as a draft
     const standard = await this.channelService.getDefaultChannel(ctx);
     if (!idsAreEqual(ctx.channelId, standard.id)) {
       throw new UserInputError('Die Kurzerfassung ist nur im Standardkanal möglich');
@@ -89,16 +85,16 @@ export class ProductCaptureService {
       ? await this.existingProduct(ctx, data.productId, data)
       : await this.newProduct(ctx, data);
 
-    // Vendure weist eine neue Variante automatisch allen Kanälen ihres Artikels zu. Bei einem
-    // bereits freigegebenen Artikel wäre sie damit sofort im Onlineshop, und die Erfassung
-    // scheiterte an fehlenden Rechten im Shop-Kanal. Der Artikel wird deshalb für die Dauer des
-    // Anlegens aus den übrigen Kanälen gelöst; ausserhalb der Transaktion ist das nie sichtbar.
+    // Vendure assigns a new variant to all channels of its product. For a released product it
+    // would be in the online shop at once, and the capture would fail for lack of permissions in
+    // the shop channel. The product is therefore detached from the other channels while the
+    // variant is created; outside the transaction this is never visible.
     const otherChannelIds = await this.otherChannelsOf(ctx, target.productId);
     if (otherChannelIds.length > 0) {
       await this.channelService.removeFromChannels(ctx, Product, target.productId, otherChannelIds);
     }
-    // Artikel ohne Hersteller-Code erhalten einen eigenen. Erst hier, nach allen Prüfungen, damit
-    // eine abgewiesene Erfassung keine Laufnummer verbraucht.
+    // Products without a manufacturer code get an own one. Only here, after all checks, so a
+    // rejected capture does not use up a sequence number.
     const gtin = data.gtin ?? (await this.internalGtinService.next(ctx));
     const [created] = await this.productVariantService.create(ctx, [
       {
@@ -120,11 +116,11 @@ export class ProductCaptureService {
       await this.channelService.assignToChannels(ctx, Product, target.productId, otherChannelIds);
     }
     const variant = created && (await this.productVariantService.findOne(ctx, created.id));
-    if (!variant) throw new Error('Kurzerfassung: angelegte Variante nicht gefunden');
+    if (!variant) throw new Error('quick capture: created variant not found');
     return variant;
   }
 
-  /** Kanäle des Artikels ausser dem aktuellen (Standardkanal), z. B. der Shop-Kanal. */
+  /** Channels of the product other than the current (default) one, e.g. the shop channel. */
   private async otherChannelsOf(ctx: RequestContext, productId: ID): Promise<ID[]> {
     const product = await this.connection.getRepository(ctx, Product).findOne({
       where: { id: productId },
@@ -166,9 +162,9 @@ export class ProductCaptureService {
   }
 
   /**
-   * Weitere Variante: braucht zu jeder Optionsgruppe des Artikels genau einen Wert. Ein Artikel
-   * ohne Grösse/Farbe kann hier keine zweite Variante bekommen; das Umstellen eines Artikels auf
-   * Varianten ist Stammdatenpflege (Dashboard).
+   * Another variant: needs exactly one value per option group of the product. A product without
+   * size/colour cannot get a second variant here; switching a product to variants is master data
+   * maintenance (dashboard).
    */
   private async existingProduct(ctx: RequestContext, productId: ID, data: CaptureData) {
     const product = await this.productService.findOne(ctx, productId, ['optionGroups']);
@@ -196,8 +192,8 @@ export class ProductCaptureService {
         const label = OPTION_KINDS.find((o) => o.kind === kind)?.label ?? kind;
         throw new UserInputError(`${label} fehlt`);
       }
-      // Bestehende Option an der Bezeichnung erkennen, nicht am Code: «62/68» und «62-68» haben
-      // denselben Code, sind aber verschiedene Grössen. Schreibweise der bestehenden übernehmen.
+      // Match an existing option by its name, not its code: «62/68» and «62-68» share a code but
+      // are different sizes. Keep the spelling of the existing one.
       const { items: options } = await this.optionService.findAll(ctx, { take: 1000 }, group.id);
       const option = options.find((o) => optionKey(o.name) === optionKey(value));
       optionIds.push(option ? option.id : await this.createOption(ctx, group.id, value));
@@ -219,7 +215,7 @@ export class ProductCaptureService {
     return option.id;
   }
 
-  /** Gewählte Steuerkategorie, sonst die als Standard markierte, sonst «Normalsatz». */
+  /** The chosen tax category, else the one marked as default, else «Normalsatz». */
   private async resolveTaxCategory(ctx: RequestContext, wanted?: ID): Promise<ID> {
     if (wanted) {
       const category = await this.taxCategoryService.findOne(ctx, wanted);

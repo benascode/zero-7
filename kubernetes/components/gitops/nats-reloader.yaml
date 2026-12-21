@@ -1,0 +1,35 @@
+# The reloader watches the configuration and the certificate files it names and sends
+# NATS a reload signal (pid file in a shared volume, shared process namespace).
+- op: add
+  path: /spec/template/spec/shareProcessNamespace
+  value: true
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --pid
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: /var/run/nats/nats.pid
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value: { name: pid, mountPath: /var/run/nats }
+- op: add
+  path: /spec/template/spec/containers/-
+  value:
+    name: reloader
+    image: natsio/nats-server-config-reloader:0.25.0@sha256:24bacde6b844f8875f93424ed153d33b3d9e9367fcccc14b683eb71fab3a4d8c
+    args: ['-P', '/var/run/nats/nats.pid', '-c', '/etc/nats/nats.conf']
+    resources:
+      requests: { cpu: 5m, memory: 16Mi }
+      limits: { memory: 32Mi }
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ['ALL']
+    volumeMounts:
+      - { name: config, mountPath: /etc/nats, readOnly: true }
+      - { name: tls, mountPath: /etc/nats/tls, readOnly: true }
+      - { name: pid, mountPath: /var/run/nats }
+- op: add
+  path: /spec/template/spec/volumes/-
+  value: { name: pid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }

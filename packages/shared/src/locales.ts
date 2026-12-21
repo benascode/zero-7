@@ -1,4 +1,4 @@
-/** Unterstützte Sprachen. MVP: nur 'de' aktiv, die anderen folgen in Phase 2. */
+/** Supported languages of the shop. */
 export const LOCALES = ['de', 'en', 'fr', 'it'] as const;
 export type Locale = (typeof LOCALES)[number];
 

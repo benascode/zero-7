@@ -10,13 +10,14 @@ import {
   receiveStock,
   transferStock,
 } from '../plugins/zero7-inventory/permissions';
+import { managePos, sellAtPos } from '../plugins/zero7-core/pos-permissions';
 
-/** Eigene Berechtigungen sind zur Laufzeit gültige Werte des Permission-Enums. */
+/** Custom permissions are valid values of the Permission enum at runtime. */
 const custom = (definition: { Permission: string }) => definition.Permission as Permission;
 
 /**
- * Grunddaten für zero-7: Zone Schweiz, Schweizer MWST, Click & Collect, Mitarbeiterrollen.
- * Rollen nach Spezifikation „Rollen und Berechtigungen“ (Least Privilege).
+ * Base data for zero-7: zone Switzerland, Swiss VAT, click & collect, staff roles.
+ * Roles follow the specification "roles and permissions" (least privilege).
  */
 
 const verkauf: Permission[] = [
@@ -30,13 +31,15 @@ const verkauf: Permission[] = [
   Permission.CreateCustomer,
   Permission.UpdateCustomer,
   Permission.ReadPromotion,
-  // Artikel & Lager (Spezifikation Phase 2, Abschnitt 7)
+  // Products & stock (specification phase 2, section 7)
   custom(captureProduct),
   custom(transferStock),
+  // Point of sale (pos service)
+  custom(sellAtPos),
 ];
 
-// Bewusst ohne allgemeines Anlegen/Ändern von Artikeln: Erfassung läuft über die Kurzerfassung
-// (CaptureProduct); Freigabe für den Shop und Stammdatenpflege sind der Filialleitung vorbehalten.
+// Deliberately without general create/update of products: capture runs through the quick capture
+// (CaptureProduct); shop release and master data belong to the store manager.
 const lager: Permission[] = [
   Permission.ReadCatalog,
   Permission.ReadProduct,
@@ -46,7 +49,7 @@ const lager: Permission[] = [
   Permission.ReadStockLocation,
   Permission.ReadOrder,
   Permission.UpdateOrder,
-  // Artikel & Lager (Spezifikation Phase 2, Abschnitt 7)
+  // Products & stock (specification phase 2, section 7)
   custom(captureProduct),
   custom(transferStock),
   custom(receiveStock),
@@ -72,12 +75,13 @@ const filialleitung: Permission[] = [
     Permission.UpdateFacet,
     Permission.ReadShippingMethod,
     Permission.ReadPaymentMethod,
-    // Artikel & Lager (Spezifikation Phase 2, Abschnitt 7)
+    // Products & stock (specification phase 2, section 7)
     custom(adjustStock),
     custom(manageStocktake),
     custom(readPurchasePrice),
     custom(publishProduct),
     custom(managePurchasing),
+    custom(managePos),
   ]),
 ];
 
@@ -93,21 +97,14 @@ export const initialData: InitialData = {
     { name: 'Schweiz', code: 'CH', zone: 'Schweiz' },
     { name: 'Liechtenstein', code: 'LI', zone: 'Schweiz' },
   ],
-  // Preise verstehen sich inkl. MWST (pricesIncludeTax = true auf dem Kanal)
+  // Prices include VAT (pricesIncludeTax = true on the channel)
   taxRates: [
     { name: 'Normalsatz', percentage: 8.1 },
     { name: 'Reduzierter Satz', percentage: 2.6 },
     { name: 'Steuerfrei', percentage: 0 },
   ],
   shippingMethods: [{ name: 'Click & Collect – Abholung im Laden', price: 0 }],
-  paymentMethods: [
-    {
-      name: 'Testzahlung (nur Entwicklung)',
-      handler: {
-        code: 'dummy-payment-handler',
-        arguments: [{ name: 'automaticSettle', value: 'false' }],
-      },
-    },
-  ],
+  // Payment methods come from the environment (scripts/checkout.ts).
+  paymentMethods: [],
   collections: [],
 };

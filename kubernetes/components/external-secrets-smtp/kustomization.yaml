@@ -1,0 +1,7 @@
+# Optional SMTP password from the vault (see externalsecret.yaml). Add it to the overlay's
+# components when tofu was applied with smtp_password; the pods read it as optional.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - externalsecret.yaml

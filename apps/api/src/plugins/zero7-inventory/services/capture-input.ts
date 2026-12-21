@@ -1,7 +1,7 @@
 import { UserInputError, type ID } from '@vendure/core';
 import { canonicalGtin, isValidGtin } from '@zero7/shared';
 
-/** Eingabe der Mutation `captureProduct` (Schema in api/api-extensions.ts). */
+/** Input of the mutation `captureProduct` (schema in api/api-extensions.ts). */
 export interface CaptureProductInput {
   productId?: ID | null;
   name?: string | null;
@@ -14,13 +14,13 @@ export interface CaptureProductInput {
   color?: string | null;
 }
 
-/** Geprüfte Eingabe: Texte getrimmt, leere Angaben entfernt, Strichcode in einheitlicher Schreibweise. */
+/** Checked input: texts trimmed, empty values removed, barcode in canonical spelling. */
 export interface CaptureData {
   productId?: ID;
   name?: string;
   categoryId?: ID;
   facetValueIds: ID[];
-  /** Fehlt bei Artikeln ohne Hersteller-Code: Dann wird ein eigener Code vergeben. */
+  /** Missing for products without a manufacturer code: an own code is assigned then. */
   gtin?: string;
   price: number;
   taxCategoryId?: ID;
@@ -34,17 +34,18 @@ const MAX_OPTION_LENGTH = 40;
 const text = (value: string | null | undefined) => value?.trim().replace(/\s+/g, ' ') || undefined;
 
 /**
- * Prüft die Pflichtfelder der Kurzerfassung (Spezifikation Phase 2, Abschnitt 4).
- * Entweder ein neuer Artikel (Name und Kategorie) oder eine weitere Variante eines bestehenden.
+ * Checks the required fields of the quick capture (specification phase 2, section 4): either a
+ * new product (name and category) or another variant of an existing one. Messages are shown at
+ * the till and stay German.
  */
 export function normalizeCaptureInput(input: CaptureProductInput): CaptureData {
   const scanned = input.gtin?.trim();
   if (scanned && !isValidGtin(scanned)) {
     throw new UserInputError('Ungültiger Strichcode: Länge oder Prüfziffer stimmt nicht');
   }
-  // Einheitliche Schreibweise speichern, damit die Eindeutigkeit der Datenbank greift
+  // Store the canonical spelling so the database's unique constraint applies
   const gtin = scanned ? canonicalGtin(scanned) : undefined;
-  // Rappen inkl. MWST (ADR-0004)
+  // Rappen including VAT (ADR-0004)
   if (!Number.isSafeInteger(input.price) || input.price <= 0) {
     throw new UserInputError('Verkaufspreis fehlt oder ist ungültig');
   }
@@ -82,12 +83,12 @@ export function normalizeCaptureInput(input: CaptureProductInput): CaptureData {
   return { ...data, name, categoryId: input.categoryId };
 }
 
-/** Vergleichsform einer Bezeichnung: «Blau» und « blau » sind dieselbe Option, «62/68» und «62-68» nicht. */
+/** Comparison form of a name: «Blau» and « blau » are the same option, «62/68» and «62-68» are not. */
 export function optionKey(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/** Code einer Option aus ihrer Bezeichnung: «Gr. 62/68» → «gr-62-68». */
+/** Code of an option from its name: «Gr. 62/68» → «gr-62-68». */
 export function optionCode(value: string): string {
   return value
     .toLowerCase()

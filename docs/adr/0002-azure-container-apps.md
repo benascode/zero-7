@@ -1,21 +1,21 @@
 # ADR-0002: Azure Container Apps in Switzerland North
 
-- Status: ersetzt durch ADR-0006
-- Datum: 2026-11-09
+- Status: superseded by [ADR-0006](0006-portability-with-kubernetes.md)
+- Date: 2026-11-09
 
-## Entscheid
+## Decision
 
-Alle Dienste laufen als Azure Container Apps (Consumption) im VNet, Region Switzerland North.
-PostgreSQL Flexible Server ohne öffentlichen Zugang. Infrastruktur ausschliesslich als Bicep (`infra/`).
+All services run as Azure Container Apps (consumption) in a VNet, region Switzerland North. PostgreSQL Flexible
+Server without public access. Infrastructure only as Bicep (`infra/`).
 
-## Begründung
+## Rationale
 
-Kein Kubernetes-Betrieb nötig, automatische Skalierung, Revisionen mit schnellem Rollback, Managed Identity für
-Registry und Key Vault. Daten bleiben in der Schweiz (revDSG).
+No Kubernetes operations needed, automatic scaling, revisions with fast rollback, managed identity for registry and
+Key Vault. Data stays in Switzerland (revFADP).
 
-## Konsequenzen
+## Consequences
 
-- Key Vault und Container Registry werden einmalig per `infra/bootstrap.sh` angelegt, weil Secrets und Images vor dem
-  ersten Deployment existieren müssen.
-- Produktbilder liegen auf einer Azure-Files-Freigabe, die in API und Worker eingehängt ist (Vendure AssetServerPlugin
-  mit lokalem Speicher). Ein Wechsel auf Blob Storage mit eigener `AssetStorageStrategy` ist möglich, sobald nötig.
+- Key Vault and container registry are created once by a bootstrap step, because secrets and images must exist
+  before the first deployment.
+- Product images live on an Azure Files share mounted into API and worker (Vendure AssetServerPlugin with local
+  storage). A switch to Blob Storage with an own `AssetStorageStrategy` is possible when needed.

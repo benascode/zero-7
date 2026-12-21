@@ -1,0 +1,116 @@
+---
+# GitOps release: renders a Kubernetes target with the signed images of a commit and pushes
+# it to the branch gitops/<target>, which Argo CD or Flux in the cluster applies. Nothing
+# here reaches the Kubernetes API, so GitHub-hosted runners can release to clusters whose API
+# is open to the admins only (tofu api_allowed_cidrs).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Kubernetes target
+        required: true
+        type: choice
+        options: [aws, azure, gcp, openshift, onprem]
+      tag:
+        description: Image tag (full commit SHA of a published main build)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
+jobs:
+  gitops:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # Add required reviewers to this environment to approve each release.
+    environment: release-${{ inputs.target }}
+    permissions:
+      contents: write
+      packages: read
+    env:
+      TARGET: ${{ inputs.target }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the input
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tag must be a full commit SHA"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          # Verifier and signing key always from the protected main branch, whatever ref
+          # the run was started from (the release environments also allow main only).
+          ref: refs/heads/main
+      # Tools and the signing key come from the protected main branch; the manifests from the
+      # released commit itself, so images and deployment configuration always match.
+      - name: Check out the released commit
+        run: |
+          git merge-base --is-ancestor "$TAG" origin/main ||
+            { echo "::error::$TAG is not a commit of main"; exit 1; }
+          git worktree add -q --detach "$RUNNER_TEMP/source" "$TAG"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install kubectl
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kubectl"
+      - name: Build zero7ctl
+        run: go -C go build -o "$RUNNER_TEMP/zero7ctl" ./cmd/zero7ctl
+      # cosign reads the image signatures from GHCR with this login.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Check out the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          branch="gitops/$TARGET"
+          git init -q "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://github.com/$REPO.git"
+          # The token reaches git only through this credential helper, never the command line
+          # (single quotes on purpose: git expands it when it calls the helper).
+          # shellcheck disable=SC2016
+          git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          if git fetch -q --depth 1 origin "$branch"; then
+            git checkout -q -b "$branch" FETCH_HEAD
+            git rm -q -r --ignore-unmatch .
+          else
+            git checkout -q --orphan "$branch"
+          fi
+      - name: Render the release (signatures checked, digests pinned)
+        run: >-
+          "$RUNNER_TEMP/zero7ctl" gitops "$TARGET" --tag "$TAG" --kubectl "$RUNNER_TEMP/kubectl"
+          --root "$RUNNER_TEMP/source" --out "$RUNNER_TEMP/release"
+      - name: Push to gitops/${{ inputs.target }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "release unchanged"
+            exit 0
+          fi
+          git commit -q -m "release $TARGET @ $TAG"
+          git push -q origin "HEAD:gitops/$TARGET"

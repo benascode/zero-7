@@ -1,11 +1,11 @@
 /**
- * Führt ausstehende Datenbank-Migrationen aus und beendet sich.
- * In Kubernetes als Job vor jedem Rollout (siehe deploy/k8s/base/api/migrate-job.yaml).
+ * Runs pending database migrations and exits. Runs as a job before every rollout (see
+ * kubernetes/base/api/migrate-job.yaml and the migrate service in docker-compose/compose.yml).
  */
-import { runMigrations } from '@vendure/core';
+import { migrateOrThrow } from './run-migrations';
 import { config } from './vendure-config';
 
-runMigrations(config)
+migrateOrThrow(config)
   .then(() => process.exit(0))
   .catch((err: unknown) => {
     console.error(err);

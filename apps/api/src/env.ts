@@ -2,9 +2,9 @@ import 'dotenv/config';
 import { z } from 'zod';
 
 /**
- * Alle Umgebungsvariablen werden beim Start validiert (fail fast).
- * In Produktion kommen Secrets ausschliesslich aus Azure Key Vault
- * (als Container-App-Secrets referenziert), nie aus dem Repository.
+ * All environment variables are validated at start (fail fast). In production, secrets come
+ * from the platform's vault (External Secrets) or the private compose settings file, never from
+ * the repository.
  */
 const schema = z
   .object({
@@ -21,9 +21,13 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
-    DB_SCHEMA: z.string().min(1).default('public'),
-    // CA-Zertifikat des DB-Servers (PEM), nötig für Cloud SQL, RDS, CloudNativePG.
-    // Leer = System-CAs (reicht z. B. für Azure Database for PostgreSQL).
+    // A plain identifier: it also goes into the connection's search_path option.
+    DB_SCHEMA: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/, 'plain identifier')
+      .default('public'),
+    // CA certificate of the database server (PEM), needed for Cloud SQL, RDS, CloudNativePG.
+    // Empty = system CAs (enough for Azure Database for PostgreSQL, for example).
     DB_SSL_CA_FILE: z.string().optional(),
 
     REDIS_HOST: z.string().optional(),
@@ -34,11 +38,11 @@ const schema = z
       .default('false')
       .transform((v) => v === 'true'),
 
-    COOKIE_SECRET: z.string().min(32, 'COOKIE_SECRET muss mindestens 32 Zeichen lang sein'),
+    COOKIE_SECRET: z.string().min(32, 'COOKIE_SECRET must be at least 32 characters long'),
     SUPERADMIN_USERNAME: z.string().min(3),
     SUPERADMIN_PASSWORD: z
       .string()
-      .min(12, 'SUPERADMIN_PASSWORD muss mindestens 12 Zeichen lang sein'),
+      .min(12, 'SUPERADMIN_PASSWORD must be at least 12 characters long'),
 
     CORS_ORIGINS: z
       .string()
@@ -50,15 +54,15 @@ const schema = z
           .filter(Boolean),
       ),
 
-    // Beim Start ausstehende Migrationen ausführen. In Kubernetes 'false': dort läuft
-    // vorher ein eigener Migrations-Job, damit mehrere Replikas nicht gleichzeitig migrieren.
+    // Run pending migrations at start. 'false' in Kubernetes and compose: a separate migration
+    // job runs first, so several replicas never migrate at the same time.
     RUN_MIGRATIONS_ON_START: z
       .enum(['true', 'false'])
       .default('true')
       .transform((v) => v === 'true'),
 
-    // Produktbilder: 'local' (Dateisystem, nur Entwicklung) oder 's3' (S3-kompatibel:
-    // AWS S3, Google Cloud Storage per HMAC, MinIO, Ceph, Cloudflare R2 …)
+    // Product images: 'local' (file system, development only) or 's3' (S3-compatible:
+    // AWS S3, Google Cloud Storage through HMAC, SeaweedFS, Ceph, Cloudflare R2 …)
     ASSET_STORAGE: z.enum(['local', 's3']).default('local'),
     S3_BUCKET: z.string().optional(),
     S3_REGION: z.string().default('us-east-1'),
@@ -67,11 +71,11 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
-    // Leer lassen = Standard-Credential-Kette (z. B. IAM-Rolle per Workload Identity)
+    // Leave empty = default credential chain (e.g. an IAM role through workload identity)
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
 
-    // OpenTelemetry: gesetzt = Traces/Logs per OTLP exportieren (siehe instrumentation.ts)
+    // OpenTelemetry: set = export traces/logs through OTLP (see instrumentation.ts)
     OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
 
     PUBLIC_API_URL: z.url().default('http://localhost:3000'),
@@ -82,54 +86,125 @@ const schema = z
     SMTP_PORT: z.coerce.number().int().positive().default(587),
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
+    // Explicit opt-out for prod-like environments without mail (e.g. CI end-to-end tests).
+    EMAIL_DISABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     EMAIL_FROM: z.string().default('"zero-7" <noreply@zero-7.ch>'),
+
+    // Event bus (ADR-0008): comma-separated nats:// URLs. Unset = events stay in the
+    // outbox table until NATS is configured (development without NATS).
+    NATS_URL: z.string().optional(),
+    NATS_USER: z.string().optional(),
+    NATS_PASSWORD: z.string().optional(),
+    /** CA of the NATS server certificate; set, the connection requires TLS. */
+    NATS_TLS_CA_FILE: z.string().optional(),
+    // Vendure stock locations that mirror the inventory service's locations.
+    STOCK_LOCATION_SHOP: z.string().min(1).default('Laden'),
+    STOCK_LOCATION_STOREROOM: z.string().min(1).default('Lager'),
+
+    // Online payment through Stripe (cards, TWINT, Apple/Google Pay). Test keys (sk_test_…)
+    // take no real money: the demo setup. Unset = no Stripe payment method in the shop.
+    STRIPE_SECRET_KEY: z
+      .string()
+      .regex(/^(sk|rk)_(test|live)_\w+$/, 'expects a Stripe secret or restricted key')
+      .optional(),
+    // Signing secret of the webhook endpoint /payments/stripe (whsec_…).
+    STRIPE_WEBHOOK_SECRET: z
+      .string()
+      .regex(/^whsec_\w+$/)
+      .optional(),
+    // Demo payment without a provider (Vendure's dummy handler): orders are paid at once.
+    PAYMENT_DEMO: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
   })
   .superRefine((env, ctx) => {
     if (env.ASSET_STORAGE === 's3' && !env.S3_BUCKET) {
-      ctx.addIssue({ code: 'custom', path: ['S3_BUCKET'], message: 'S3_BUCKET fehlt' });
+      ctx.addIssue({ code: 'custom', path: ['S3_BUCKET'], message: 'S3_BUCKET is missing' });
+    }
+    if (env.PAYMENT_DEMO && env.STRIPE_SECRET_KEY?.includes('_live_')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENT_DEMO'],
+        message: 'The demo payment would hand out goods for free next to live Stripe payments',
+      });
     }
     const isProdLike = env.APP_ENV === 'prod' || env.APP_ENV === 'staging';
     if (!isProdLike) return;
+    if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_WEBHOOK_SECRET'],
+        message: 'Stripe needs its webhook in staging/prod (payments finished outside the browser)',
+      });
+    }
     if (!env.DB_SSL) {
       ctx.addIssue({
         code: 'custom',
         path: ['DB_SSL'],
-        message: 'In staging/prod ist TLS zur Datenbank Pflicht',
+        message: 'TLS to the database is required in staging/prod',
       });
     }
     if (env.CORS_ORIGINS.length === 0) {
       ctx.addIssue({
         code: 'custom',
         path: ['CORS_ORIGINS'],
-        message: 'In staging/prod müssen erlaubte Origins gesetzt sein',
+        message: 'Allowed origins must be set in staging/prod',
       });
     }
     if (env.SUPERADMIN_PASSWORD === 'superadmin') {
       ctx.addIssue({
         code: 'custom',
         path: ['SUPERADMIN_PASSWORD'],
-        message: 'Standardpasswort ist in staging/prod verboten',
+        message: 'The default password is not allowed in staging/prod',
+      });
+    }
+    if (!env.SMTP_HOST && !env.EMAIL_DISABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_HOST'],
+        message: 'SMTP_HOST is required in staging/prod (or EMAIL_DISABLED=true)',
       });
     }
     if (env.ASSET_STORAGE !== 's3') {
       ctx.addIssue({
         code: 'custom',
         path: ['ASSET_STORAGE'],
-        message: 'In staging/prod muss ASSET_STORAGE=s3 sein (Container sind kurzlebig)',
+        message: 'ASSET_STORAGE must be s3 in staging/prod (containers are ephemeral)',
+      });
+    }
+    if (!env.NATS_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['NATS_URL'],
+        message: 'NATS_URL is required in staging/prod (ADR-0008)',
+      });
+    }
+    if (!env.NATS_TLS_CA_FILE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['NATS_TLS_CA_FILE'],
+        message: 'TLS to NATS is required in staging/prod',
       });
     }
     if (!env.ASSET_URL_PREFIX) {
       ctx.addIssue({
         code: 'custom',
         path: ['ASSET_URL_PREFIX'],
-        message: 'In staging/prod muss ASSET_URL_PREFIX gesetzt sein',
+        message: 'ASSET_URL_PREFIX must be set in staging/prod',
       });
     }
   });
 
-const parsed = schema.safeParse(process.env);
+// Empty values count as unset, so templates like `SMTP_HOST=` do not fail validation.
+const parsed = schema.safeParse(
+  Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== '')),
+);
 if (!parsed.success) {
-  console.error('Ungültige Umgebungsvariablen:\n' + z.prettifyError(parsed.error));
+  console.error('Invalid environment variables:\n' + z.prettifyError(parsed.error));
   process.exit(1);
 }
 

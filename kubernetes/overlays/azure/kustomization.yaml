@@ -1,0 +1,57 @@
+# Azure (AKS, Switzerland North): Azure Database for PostgreSQL (managed), secrets from
+# Azure Key Vault through Workload Identity, object storage SeaweedFS in the cluster (Azure
+# Blob does not speak S3). Values from the OpenTofu outputs (tofu/azure).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - clustersecretstore.yaml
+
+components:
+  - ../../components/external-secrets
+  # With an SMTP password in the vault (tofu var.smtp_password):
+  # - ../../components/external-secrets-smtp
+  - ../../components/seaweedfs
+  - ../../components/s3-keys
+  - ../../components/s3-keys-from-store
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: zero7-api
+    patch: |-
+      - op: replace
+        path: /data/DB_HOST
+        value: AZURE-POSTGRES-FQDN # tofu output postgres_fqdn
+      - op: replace
+        path: /data/PUBLIC_API_URL
+        value: https://api.zero-7.ch
+      - op: replace
+        path: /data/SHOP_URL
+        value: https://www.zero-7.ch
+      - op: replace
+        path: /data/ASSET_URL_PREFIX
+        value: https://api.zero-7.ch/assets/
+      - op: replace
+        path: /data/CORS_ORIGINS
+        value: https://www.zero-7.ch,https://kasse.zero-7.ch
+  - target: { kind: Gateway, name: zero7 }
+    patch: |-
+      - { op: replace, path: /spec/listeners/1/hostname, value: www.zero-7.ch }
+      - { op: replace, path: /spec/listeners/2/hostname, value: api.zero-7.ch }
+      - { op: replace, path: /spec/listeners/3/hostname, value: kasse.zero-7.ch }
+  - target: { kind: HTTPRoute, name: zero7-shop }
+    patch: |-
+      - { op: replace, path: /spec/hostnames, value: [www.zero-7.ch] }
+  - target: { kind: HTTPRoute, name: zero7-api }
+    patch: |-
+      - { op: replace, path: /spec/hostnames, value: [api.zero-7.ch] }
+  - target: { kind: HTTPRoute, name: zero7-kasse }
+    patch: |-
+      - { op: replace, path: /spec/hostnames, value: [kasse.zero-7.ch] }
+  - target: { kind: ConfigMap, name: zero7-shop }
+    patch: |-
+      - { op: replace, path: /data/NEXT_PUBLIC_SITE_URL, value: https://www.zero-7.ch }
+      - { op: replace, path: /data/NEXT_PUBLIC_VENDURE_API_URL, value: https://api.zero-7.ch/shop-api }
+      - { op: replace, path: /data/ASSET_HOST, value: api.zero-7.ch }

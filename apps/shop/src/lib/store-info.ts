@@ -1,6 +1,6 @@
 /**
- * Ladeninformationen. Übergangsweise statisch (Stand Squarespace-Website, Nov. 2026);
- * werden mit dem CMS-Modul von den Mitarbeitern gepflegt.
+ * Store information. Static for now (as on the Squarespace website, Nov. 2026); staff will
+ * maintain it with the CMS module.
  */
 export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 

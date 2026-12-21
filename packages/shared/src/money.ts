@@ -1,23 +1,23 @@
 /**
- * Geldbeträge werden im ganzen System als Ganzzahl in Rappen geführt (ADR-0004).
- * Nie mit Gleitkommazahlen rechnen.
+ * Money is an integer number of Rappen everywhere in the system (ADR-0004).
+ * Never calculate with floating point numbers.
  */
 export type Rappen = number & { readonly __brand: 'Rappen' };
 
 export function rappen(value: number): Rappen {
   if (!Number.isSafeInteger(value)) {
-    throw new RangeError(`Betrag muss eine ganze Zahl in Rappen sein, erhalten: ${value}`);
+    throw new RangeError(`Amount must be an integer number of Rappen, got: ${value}`);
   }
   return value as Rappen;
 }
 
-/** Wandelt einen Franken-String wie "49.90" exakt in Rappen um (ohne Float-Rundungsfehler). */
+/** Converts a francs string like "49.90" exactly into Rappen (no float rounding errors). */
 export function parseChf(input: string): Rappen {
-  // Linear, kein Backtracking-Risiko: verankert, begrenzte Nachkommastellen
+  // Linear, no backtracking risk: anchored, bounded decimals
   // eslint-disable-next-line security/detect-unsafe-regex
   const match = /^(-)?(\d+)(?:[.,](\d{1,2}))?$/.exec(input.trim());
   if (!match) {
-    throw new RangeError(`Ungültiger CHF-Betrag: "${input}"`);
+    throw new RangeError(`Invalid CHF amount: "${input}"`);
   }
   const [, sign, francs = '0', cents = ''] = match;
   const value = Number(francs) * 100 + Number(cents.padEnd(2, '0'));
@@ -25,8 +25,8 @@ export function parseChf(input: string): Rappen {
 }
 
 /**
- * Rundet auf 5 Rappen (kaufmännisch), wie bei Barzahlung in der Schweiz üblich.
- * Nur an der Kasse für Bar anwenden, nie auf Belegpositionen.
+ * Rounds half-up to 5 Rappen, as usual for cash payments in Switzerland.
+ * Only for cash at the till, never on receipt lines.
  */
 export function roundTo5Rappen(amount: Rappen): Rappen {
   const sign = amount < 0 ? -1 : 1;
@@ -37,11 +37,14 @@ export function roundTo5Rappen(amount: Rappen): Rappen {
 
 const chfFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formatiert Rappen als CHF-Betrag, z. B. "CHF 49.90" (de-CH). */
+/** Formats Rappen as a CHF amount, e.g. "CHF 49.90" (de-CH). */
 export function formatChf(amount: Rappen, locale = 'de-CH'): string {
   let formatter = chfFormatters.get(locale);
   if (!formatter) {
-    formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: 'CHF' });
+    formatter = new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: 'CHF',
+    });
     chfFormatters.set(locale, formatter);
   }
   return formatter.format(amount / 100);

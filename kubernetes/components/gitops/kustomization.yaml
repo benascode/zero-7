@@ -1,0 +1,15 @@
+# GitOps (zero7ctl gitops): nothing outside the cluster creates objects. cert-manager issues
+# the NATS certificate from a private CA (instead of zero7ctl deploy), and a reloader
+# sidecar makes NATS load a renewed certificate without a restart. The clients only trust
+# the CA, which does not change on renewal.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - certificates.yaml
+
+patches:
+  - target:
+      kind: StatefulSet
+      name: zero7-nats
+    path: nats-reloader.yaml

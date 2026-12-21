@@ -3,10 +3,9 @@ import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { env } from './env';
 
 /**
- * S3-kompatibler Speicher für Produktbilder. Funktioniert unverändert mit
- * AWS S3, Google Cloud Storage (Interop/HMAC), MinIO, Ceph und anderen.
- * Ohne statische Schlüssel greift die Standard-Credential-Kette
- * (Umgebungsvariablen, Web-Identity-Token, Instanz-Rolle).
+ * S3-compatible storage for product images. Works unchanged with AWS S3, Google Cloud Storage
+ * (interop/HMAC), SeaweedFS, Ceph and others. Without static keys the default credential chain
+ * applies (environment variables, web identity token, instance role).
  */
 export function s3AssetStorage() {
   const credentials =

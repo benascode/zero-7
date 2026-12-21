@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero7-worker
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-worker
+    app.kubernetes.io/component: worker
+spec:
+  # Replica count is owned by the HorizontalPodAutoscaler (hpa.yaml).
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-worker
+  template:
+    metadata:
+      labels:
+        zero7.ch/event-bus: client
+        app.kubernetes.io/name: zero7-worker
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: zero7-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: zero7-api
+          args: ['--require', './dist/instrumentation.js', 'dist/index-worker.js']
+          envFrom:
+            - configMapRef:
+                name: zero7-api
+            - secretRef:
+                name: zero7-api-secrets
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: zero7-worker
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-smtp, key: SMTP_PASSWORD, optional: true } }
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: '2'
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-ca
+              mountPath: /etc/zero7/nats-ca
+              readOnly: true
+            - name: asset-cache
+              mountPath: /app/static/assets
+            - name: email-out
+              mountPath: /app/static/email/test-emails
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-ca
+          secret:
+            secretName: zero7-nats-tls
+            items: [{ key: ca.crt, path: ca.crt }]
+        - name: asset-cache
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: email-out
+          emptyDir:
+            sizeLimit: 100Mi

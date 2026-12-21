@@ -1,6 +1,6 @@
 import gql from 'graphql-tag';
 
-/** Erweiterungen der Admin-API für Artikel & Lager (Spezifikation Phase 2, Abschnitt 5). */
+/** Admin API extensions for products & stock (specification phase 2, section 5). */
 export const adminApiExtensions = gql`
   extend type Query {
     """

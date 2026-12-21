@@ -2,31 +2,34 @@
   "name": "@zero7/pos",
   "version": "0.1.0",
   "private": true,
-  "description": "Ladenkasse und Lager-App (React-PWA für Tablets)",
+  "description": "Point-of-sale service: registers, cash sessions, receipts, append-only cash journal and daily closing (ADR-0008)",
   "type": "module",
   "scripts": {
-    "dev": "vite --port 3002",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --port 3002",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --watch --env-file-if-exists=.env dist/main.js",
+    "start": "node dist/main.js",
+    "migrate": "node --env-file-if-exists=.env dist/migrate.js",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src",
     "test": "vitest run"
   },
   "dependencies": {
+    "@nats-io/nats-core": "^3.5.0",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@zero7/contracts": "workspace:*",
+    "@zero7/messaging": "workspace:*",
+    "@zero7/service-kit": "workspace:*",
     "@zero7/shared": "workspace:*",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.0",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.0.0",
-    "tailwindcss": "^4.3.0",
-    "typescript": "^5.9.0",
-    "vite": "^8.0.0",
-    "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.0",
-    "workbox-window": "^7.4.0"
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   }
 }

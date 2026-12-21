@@ -8,6 +8,7 @@ import { SiteFooter } from '@/components/site-footer';
 import { SiteHeader } from '@/components/site-header';
 import { routing } from '@/i18n/routing';
 import '../globals.css';
+import { env } from '@/lib/env';
 
 type Props = { children: ReactNode; params: Promise<{ locale: string }> };
 
@@ -17,7 +18,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: t('title'),
     description: t('description'),
-    metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3001'),
+    metadataBase: new URL(env().NEXT_PUBLIC_SITE_URL),
     alternates: {
       languages: Object.fromEntries(
         routing.locales.map((l) => [l, l === routing.defaultLocale ? '/' : `/${l}`]),
@@ -36,7 +37,7 @@ export default async function LocaleLayout({ children, params }: Props) {
   const { locale } = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  // Nonce-basierte CSP erfordert dynamisches Rendering (Nonce pro Request, siehe proxy.ts).
+  // A nonce-based CSP needs dynamic rendering (one nonce per request, see proxy.ts).
   await headers();
   const t = await getTranslations('nav');
 

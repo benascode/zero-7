@@ -1,0 +1,25 @@
+{{> header title="Invitation to the zero-7 dashboard" }}
+
+<mj-section background-color="#fafafa">
+    <mj-column>
+        <mj-text color="#525252">
+            {{#if invitedByName}}{{ invitedByName }} has invited you{{else}}You have been invited{{/if}} to the zero-7 dashboard.
+            Set your password to activate the account.
+        </mj-text>
+
+        <mj-button font-family="Helvetica"
+                   background-color="#f45e43"
+                   color="white"
+                   href="{{ adminInviteUrl }}?token={{ inviteToken }}">
+            Set password
+        </mj-button>
+
+        <mj-text color="#525252">
+            The link can be used once and expires in {{ inviteLinkLifetime }}. If you did not expect this invitation, ignore this email.
+        </mj-text>
+
+    </mj-column>
+</mj-section>
+
+
+{{> footer }}

@@ -1,0 +1,23 @@
+---
+version: '2'
+linters:
+  enable:
+    - errorlint
+    - gosec
+    - misspell
+    - nolintlint
+    - revive
+    - unconvert
+    - usestdlibvars
+  settings:
+    gosec:
+      excludes:
+        - G204 # running kubectl/oc/docker with validated arguments is the purpose of this tool
+        - G304 # reads the manifests and settings files of this repository
+  exclusions:
+    presets:
+      - std-error-handling
+formatters:
+  enable:
+    - gofmt
+    - goimports

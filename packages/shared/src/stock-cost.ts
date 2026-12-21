@@ -1,11 +1,11 @@
 import { rappen, type Rappen } from './money.js';
 
 /**
- * Gleitender Durchschnitt des Einkaufspreises nach einem Wareneingang
- * (Spezifikation Phase 2, Abschnitt 5.3). Beträge in Rappen exkl. MWST.
+ * Moving average purchase price after a goods receipt (specification phase 2, section 5.3).
+ * Amounts in Rappen excluding VAT.
  *
- * - Ohne bisherigen Durchschnitt oder bei Bestand ≤ 0 gilt der neue Einkaufspreis.
- * - Sonst gewichtetes Mittel, kaufmännisch auf ganze Rappen gerundet.
+ * - Without a previous average or with stock ≤ 0 the new purchase price applies.
+ * - Otherwise the weighted mean, rounded half-up to whole Rappen.
  */
 export function movingAverageCost(
   stockBefore: number,
@@ -14,13 +14,13 @@ export function movingAverageCost(
   unitCost: Rappen,
 ): Rappen {
   if (!Number.isSafeInteger(stockBefore)) {
-    throw new RangeError(`Bestand muss eine ganze Zahl sein, erhalten: ${stockBefore}`);
+    throw new RangeError(`Stock must be an integer, got: ${stockBefore}`);
   }
   if (!Number.isSafeInteger(receivedQuantity) || receivedQuantity <= 0) {
-    throw new RangeError(`Eingangsmenge muss eine positive ganze Zahl sein: ${receivedQuantity}`);
+    throw new RangeError(`Received quantity must be a positive integer: ${receivedQuantity}`);
   }
   if (unitCost < 0) {
-    throw new RangeError(`Einkaufspreis darf nicht negativ sein: ${unitCost}`);
+    throw new RangeError(`Purchase price must not be negative: ${unitCost}`);
   }
   if (averageBefore === null || stockBefore <= 0) {
     return unitCost;
@@ -29,7 +29,7 @@ export function movingAverageCost(
   return rappen(Math.round(total / (stockBefore + receivedQuantity)));
 }
 
-/** Lagerwert einer Variante: Bestand × Durchschnitts-Einkaufspreis. Negative Bestände zählen als 0. */
+/** Stock value of a variant: stock × average purchase price. Negative stock counts as 0. */
 export function stockValue(stockOnHand: number, averageCost: Rappen | null): Rappen | null {
   if (averageCost === null) return null;
   return rappen(Math.max(stockOnHand, 0) * averageCost);

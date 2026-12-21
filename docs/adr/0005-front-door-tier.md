@@ -1,20 +1,20 @@
-# ADR-0005: Front Door Standard statt Premium (vorläufig)
+# ADR-0005: Front Door Standard instead of Premium (provisional)
 
-- Status: ersetzt durch ADR-0006
-- Datum: 2026-11-09
+- Status: superseded by [ADR-0006](0006-portability-with-kubernetes.md)
+- Date: 2026-11-09
 
-## Kontext
+## Context
 
-Die Spezifikation verlangt eine WAF mit OWASP-Regelsatz vor dem Shop. In Azure Front Door sind die verwalteten
-Regelsätze (Default Rule Set / Bot Manager) nur in der Premium-Stufe enthalten, die ein Vielfaches der Standard-Stufe
-kostet.
+The specification asks for a WAF with an OWASP rule set in front of the shop. In Azure Front Door the managed rule
+sets (Default Rule Set / Bot Manager) are part of the Premium tier only, which costs several times the Standard
+tier.
 
-## Entscheid (vorläufig)
+## Decision (provisional)
 
-Front Door **Standard** mit eigenen WAF-Regeln (Rate Limiting global und für Login). Die Anwendung schützt sich
-zusätzlich selbst (CSP, Eingabevalidierung, serverseitiges RBAC, keine Kartendaten).
+Front Door **Standard** with own WAF rules (rate limiting globally and for sign-in). The application also protects
+itself (CSP, input validation, server-side RBAC, no card data).
 
-## Offene Frage an zero-7
+## Open question to zero-7
 
-Premium vor dem Go-live aktivieren? Umstellung: `sku` in `infra/modules/front-door.bicep` auf `Premium_AzureFrontDoor`
-und `managedRules` ergänzen. Aktuelle Preise mit dem Azure-Preisrechner prüfen.
+Enable Premium before go-live? Switch: set the Front Door `sku` to `Premium_AzureFrontDoor` and add `managedRules`.
+Check current prices with the Azure pricing calculator.

@@ -1,10 +1,10 @@
 /**
- * OpenTelemetry (herstellerneutral): Traces und Logs per OTLP an einen beliebigen
- * Collector – Grafana/Tempo, Jaeger, Azure Monitor, Google Cloud Trace, AWS X-Ray, Datadog …
+ * OpenTelemetry (vendor-neutral): traces and logs through OTLP to any collector – Grafana/Tempo,
+ * Jaeger, Azure Monitor, Google Cloud Trace, AWS X-Ray, Datadog …
  *
- * Wird vor dem Server geladen: node --require ./dist/instrumentation.js dist/index.js
- * Aktiv nur, wenn OTEL_EXPORTER_OTLP_ENDPOINT gesetzt ist. Weitere Einstellungen über die
- * Standard-Variablen OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES, OTEL_EXPORTER_OTLP_HEADERS.
+ * Loaded before the server: node --require ./dist/instrumentation.js dist/index.js
+ * Active only when OTEL_EXPORTER_OTLP_ENDPOINT is set. Further settings through the standard
+ * variables OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES, OTEL_EXPORTER_OTLP_HEADERS.
  */
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-proto';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
