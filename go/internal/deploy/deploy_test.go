@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -438,12 +439,76 @@ func TestKubernetesKeepsAValidNATSCertificate(t *testing.T) {
 func TestAnnotateTLS(t *testing.T) {
 	in := []byte("kind: StatefulSet\nmetadata:\n  name: zero7-nats\nspec:\n  template:\n    metadata:\n      labels: {a: b}\n" +
 		"---\nkind: StatefulSet\nmetadata:\n  name: zero7-seaweedfs\nspec:\n  template:\n    metadata: {}\n")
-	out, err := annotateTLS(in, "abc")
+	out, err := annotateTLS(in, tlsDigests{nats: "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := bytes.Count(out, []byte(NATSTLSAnnotation+`: "abc"`)); n != 1 {
 		t.Errorf("annotations = %d, want 1 (NATS only):\n%s", n, out)
+	}
+	if bytes.Contains(out, []byte(DBTLSAnnotation)) {
+		t.Errorf("database annotation without database:\n%s", out)
+	}
+
+	in = []byte("kind: StatefulSet\nmetadata:\n  name: zero7-db\nspec:\n  template:\n    metadata: {}\n" +
+		"---\nkind: Deployment\nmetadata:\n  name: zero7-api\nspec:\n  template:\n    metadata: {}\n" +
+		"---\nkind: StatefulSet\nmetadata:\n  name: zero7-nats\nspec:\n  template:\n    metadata: {}\n")
+	if out, err = annotateTLS(in, tlsDigests{nats: "abc", db: "def"}); err != nil {
+		t.Fatal(err)
+	}
+	// The database and its clients (deployments) restart on a new database certificate, NATS does not.
+	if n := bytes.Count(out, []byte(DBTLSAnnotation+`: "def"`)); n != 2 {
+		t.Errorf("database annotations = %d, want 2:\n%s", n, out)
+	}
+	if n := bytes.Count(out, []byte(NATSTLSAnnotation+`: "abc"`)); n != 2 {
+		t.Errorf("NATS annotations = %d, want 2:\n%s", n, out)
+	}
+}
+
+// With the postgres-statefulset component zero7ctl creates the database certificate too.
+func TestKubernetesApplyCreatesDatabaseCertificate(t *testing.T) {
+	db := "---\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: zero7-db\n  namespace: zero7\n" +
+		"spec:\n  template:\n    metadata: {}\n"
+	p, err := Split([]byte(manifests + db))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{}
+	k := Kubernetes{Run: f, Kubectl: "kubectl", MigrationTimeout: time.Minute, RolloutTimeout: time.Minute, Log: io.Discard}
+	if err := k.Apply(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	created := false
+	for _, c := range f.calls {
+		if bytes.Contains(c.Stdin, []byte(`"name":"zero7-db-tls"`)) {
+			created = true
+		}
+	}
+	if !created {
+		t.Error("no database TLS secret created")
+	}
+	// The database rollout is awaited after the event bus and before the db-setup job.
+	var order []string
+	for _, c := range f.calls {
+		joined := strings.Join(c.Args, " ")
+		for _, step := range []string{"statefulset zero7-nats", "statefulset zero7-db ", "complete job -l"} {
+			if strings.Contains(joined, step) && !slices.Contains(order, step) {
+				order = append(order, step)
+			}
+		}
+	}
+	if want := []string{"statefulset zero7-nats", "statefulset zero7-db ", "complete job -l"}; !slices.Equal(order, want) {
+		t.Errorf("wait order = %q, want %q", order, want)
+	}
+	last := f.calls[len(f.calls)-2].Stdin
+	if !bytes.Contains(last, []byte(DBTLSAnnotation+": ")) {
+		t.Error("deployments without the database certificate digest")
+	}
+	if ok, err := HasDatabaseStatefulSet([]byte(manifests)); err != nil || ok {
+		t.Errorf("HasDatabaseStatefulSet without database = %v, %v", ok, err)
+	}
+	if ok, err := HasDatabaseStatefulSet([]byte(manifests + db)); err != nil || !ok {
+		t.Errorf("HasDatabaseStatefulSet with database = %v, %v", ok, err)
 	}
 }
 
@@ -509,6 +574,12 @@ func TestAnnotateConfig(t *testing.T) {
 		"    spec: {volumes: [{name: c, configMap: {name: zero7-nats}}]}\n"))
 	if err != nil || !bytes.Contains(nats, []byte(ConfigAnnotation)) {
 		t.Errorf("NATS configuration not annotated: %v\n%s", err, nats)
+	}
+	db, err := annotateConfig([]byte("kind: ConfigMap\nmetadata: {name: zero7-db}\ndata: {pg_hba.conf: x}\n---\n" +
+		"kind: StatefulSet\nmetadata: {name: zero7-db}\nspec:\n  template:\n    metadata: {}\n" +
+		"    spec: {volumes: [{name: hba, configMap: {name: zero7-db}}]}\n"))
+	if err != nil || !bytes.Contains(db, []byte(ConfigAnnotation)) {
+		t.Errorf("database configuration not annotated: %v\n%s", err, db)
 	}
 	if bytes.Count(a, []byte(ConfigAnnotation)) != 1 {
 		t.Fatalf("want one annotated deployment:\n%s", a)

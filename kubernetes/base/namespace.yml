@@ -3,7 +3,7 @@ kind: Namespace
 metadata:
   name: zero7
   labels:
-    # Kubernetes Pod Security Standards: strengste Stufe erzwingen
+    # Kubernetes Pod Security Standards: enforce the strictest level
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted

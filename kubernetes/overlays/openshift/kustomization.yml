@@ -10,6 +10,9 @@ resources:
 
 components:
   - ../../components/cloudnative-pg
+  # Without CloudNativePG (no operator rights): replace the line above with the plain
+  # StatefulSet (one instance, nightly pg_dump) and enable zero7-db-admin below.
+  # - ../../components/postgres-statefulset
   - ../../components/seaweedfs
   - ../../components/s3-keys
   - ../../components/openshift
@@ -40,6 +43,11 @@ secretGenerator:
     namespace: zero7
     envs: [s3.env]
     options: { disableNameSuffixHash: true }
+  # Only with the postgres-statefulset component: db-admin.env.example -> db-admin.env
+  # - name: zero7-db-admin
+  #   namespace: zero7
+  #   envs: [db-admin.env]
+  #   options: { disableNameSuffixHash: true }
 
 patches:
   - target: { kind: ConfigMap, name: zero7-api }
@@ -65,7 +73,7 @@ patches:
   - target: { kind: Route, name: 'zero7-pos-app(-admin-api)?|zero7-(inventory|pos-service)-pos' }
     patch: |-
       - { op: replace, path: /spec/host, value: kasse.zero-7.ch }
-  # CloudNativePG from OperatorHub runs in openshift-operators, not cnpg-system
+  # CloudNativePG from OperatorHub runs in openshift-operators, not cnpg-system (cloudnative-pg only)
   - target: { kind: NetworkPolicy, name: allow-db }
     patch: |-
       - op: replace

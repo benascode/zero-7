@@ -11,6 +11,7 @@ kubernetes/
 ├── components/      # optional building blocks
 │   ├── external-secrets     # secrets from Key Vault / Secret Manager / Secrets Manager / Vault
 │   ├── cloudnative-pg       # PostgreSQL 19 in the cluster (on-prem, OpenShift)
+│   ├── postgres-statefulset # PostgreSQL 19 without an operator (one instance, nightly pg_dump)
 │   ├── seaweedfs            # S3 object storage in the cluster (on-prem, Azure, OpenShift)
 │   ├── s3-keys(-from-store) # S3 with access keys instead of an IAM role
 │   ├── db-ca-from-store     # CA certificate of managed databases
@@ -53,6 +54,50 @@ helm install cnpg cnpg/cloudnative-pg -n cnpg-system --create-namespace   # on-p
 # OpenShift: CloudNativePG from OperatorHub instead (runs in openshift-operators; the
 # overlay's NetworkPolicy expects it there)
 ```
+
+### PostgreSQL without an operator
+
+Where CloudNativePG cannot be installed (e.g. a managed OpenShift without cluster rights), the
+`onprem` and `openshift` overlays can use the `postgres-statefulset` component instead: in the
+overlay's `kustomization.yml` replace `components/cloudnative-pg` with
+`components/postgres-statefulset`, enable the `zero7-db-admin` entry of the `secretGenerator` and
+fill `db-admin.env` from `db-admin.env.example` (`zero7ctl secret`). The commerce database then
+lives in this database too: set a new `DB_PASSWORD` in `secrets.env` (`zero7ctl secret`); the
+db-setup job refuses an empty value and the old template value of the CloudNativePG overlays.
+
+|           | CloudNativePG                               | postgres-statefulset                                                                                                  |
+| --------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Instances | 2 (automatic failover)                      | 1 (restarts on another node)                                                                                          |
+| Backups   | point-in-time recovery to S3 (to configure) | nightly `pg_dump` per database on a volume of its own, 14 days; the four dumps are not one point in time              |
+| TLS       | certificates of the operator                | private CA from `zero7ctl deploy` (secret `zero7-db-tls`), renewed like the NATS certificate; cert-manager for GitOps |
+| Needs     | the operator (cluster rights)               | nothing beyond the namespace                                                                                          |
+
+The backup volume is in the same cluster: copy the dumps off it as well (volume snapshots or a job
+of the platform). Restore with the suspended CronJob `zero7-db-restore` (newest backup; another
+one with `RESTORE_STAMP`, a directory name on the volume). The job checks every archive, restores
+each database into a new one and swaps all four in one transaction only when every restore
+succeeded; the previous state stays as `<db>_before_restore` until the next restore. It refuses
+while a service is connected. The deployments have no fixed replica count (autoscaler): note the
+current counts and set them again afterwards, a rollout does not do it.
+
+```sh
+kubectl -n zero7 get deployment -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas
+kubectl -n zero7 scale deployment zero7-api zero7-worker zero7-inventory zero7-notification zero7-pos --replicas=0
+kubectl -n zero7 create job --from=cronjob/zero7-db-restore zero7-db-restore-1
+kubectl -n zero7 wait --for=condition=complete job/zero7-db-restore-1 --timeout=30m
+kubectl -n zero7 logs job/zero7-db-restore-1   # "restore <stamp> done"
+zero7ctl deploy <target> --tag <git-sha>   # migrations of the running release
+kubectl -n zero7 scale deployment zero7-api --replicas=<noted count>   # each of the five
+```
+
+The rollout runs the migrations of the running release first: an older backup lacks the tables
+of later migrations. It waits for the apps, which stay at 0 until scaled.
+
+The dumps of the four databases are taken one after the other: events between them (a sale and
+its stock movement) can be in one dump and not yet in the next. After a restore, check the stock
+of the articles sold around the time of the backup (inventory) against the receipts (pos). For
+an older backup, set the variable on a job created from the CronJob before it starts, e.g. with
+`kubectl create job ... --dry-run=client -o yaml`, editing `RESTORE_STAMP` and applying the file.
 
 OpenShift brings its own router (Routes) and certificates; Envoy Gateway and cert-manager are not
 needed there. The Envoy proxies run in `envoy-gateway-system`; the NetworkPolicy `allow-from-ingress`

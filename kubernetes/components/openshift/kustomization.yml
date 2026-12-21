@@ -36,6 +36,17 @@ patches:
         template:
           spec:
             securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
+  - target: { kind: CronJob }
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: { name: any }
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
   - target: { kind: Gateway, name: zero7 }
     patch: |-
       $patch: delete

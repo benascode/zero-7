@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zero7-db
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-db
+    app.kubernetes.io/component: database
+spec:
+  selector:
+    app.kubernetes.io/name: zero7-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+# Client authentication: TLS and SCRAM for every network login, SCRAM on the local socket
+# (probes and the init scripts of the image).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zero7-db
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-db
+    app.kubernetes.io/component: database
+data:
+  pg_hba.conf: |
+    # TYPE   DATABASE  USER  ADDRESS  METHOD
+    local    all       all            scram-sha-256
+    hostssl  all       all   all      scram-sha-256

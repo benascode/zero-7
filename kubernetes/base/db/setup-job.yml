@@ -38,6 +38,22 @@ spec:
           command: ['sh', '-ec']
           args:
             - |
+              # A database that starts with the job (StatefulSet, fresh volume) gets 4 minutes.
+              i=0
+              until pg_isready -q -d postgres; do
+                i=$((i + 1))
+                if [ "$i" -ge 48 ]; then echo "database not reachable"; exit 1; fi
+                sleep 5
+              done
+              # The template value of the CloudNativePG overlays must never become a password.
+              if [ "$COMMERCE_DB_PASSWORD" = wird-von-cloudnative-pg-ueberschrieben ]; then
+                echo "DB_PASSWORD still holds the old template value: set a new password"
+                exit 1
+              fi
+              if [ -z "$COMMERCE_DB_PASSWORD" ] && [ "${COMMERCE_DB_REQUIRED:-}" = true ]; then
+                echo "DB_PASSWORD is empty: the commerce database needs a password"
+                exit 1
+              fi
               if [ -n "$COMMERCE_DB_PASSWORD" ]; then
                 SERVICE_PASSWORD="$COMMERCE_DB_PASSWORD" psql --no-psqlrc -v service=zero7 -f /setup/setup.sql
               fi

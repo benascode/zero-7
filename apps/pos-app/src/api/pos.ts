@@ -103,7 +103,21 @@ async function call<T>(path: string, init?: { method: string; body: unknown }): 
   return parsePosResponse<T>(response.status, body);
 }
 
-export const fetchRegisters = () => call<(Register & { paired: boolean })[]>('/registers');
+/** A register as store management sees it. */
+export interface ManagedRegister extends Register {
+  location: 'shop' | 'storeroom';
+  /** A device is paired with the register (spec A2). */
+  paired: boolean;
+}
+
+export const fetchRegisters = () => call<ManagedRegister[]>('/registers');
+
+/** A new register (store management); the central one is the only one with a cash drawer. */
+export const createRegister = (input: {
+  name: string;
+  cashDrawer: boolean;
+  location: ManagedRegister['location'];
+}) => call<ManagedRegister>('/registers', { method: 'POST', body: input });
 
 /** A one-time pairing code for a register (store management, 15 minutes). */
 export const createPairing = (registerId: string) =>

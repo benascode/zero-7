@@ -1,0 +1,16 @@
+# GitOps with the postgres-statefulset component (zero7ctl gitops adds this component when
+# the release contains the StatefulSet zero7-db): cert-manager issues the database
+# certificate from the private CA of the gitops component, and a sidecar makes PostgreSQL
+# load a renewed certificate (pg_reload_conf) without a restart. The clients only trust
+# the CA, which does not change on renewal.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - certificate.yml
+
+patches:
+  - target:
+      kind: StatefulSet
+      name: zero7-db
+    path: reloader.yml

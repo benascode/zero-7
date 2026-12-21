@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Client talks to the Admin API of the commerce core and to the inventory service, both
@@ -18,7 +20,36 @@ import (
 type Client struct {
 	APIURL string // e.g. https://api.example.ch
 	HTTP   *http.Client
-	token  string
+	// Interval is the minimum time between two requests (0: no limit). The gateways limit
+	// the requests per client address (Envoy Gateway, Caddy, the OpenShift router); the
+	// router closes the connection without an answer, so requests are paced, not retried.
+	Interval time.Duration
+	token    string
+	mu       sync.Mutex
+	next     time.Time
+}
+
+// pace waits until the next request may go out.
+func (c *Client) pace(ctx context.Context) error {
+	if c.Interval <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	now := time.Now()
+	at := c.next
+	if at.Before(now) {
+		at = now
+	}
+	c.next = at.Add(c.Interval)
+	c.mu.Unlock()
+	t := time.NewTimer(time.Until(at))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // CheckURL accepts https://host without user info, path, query or fragment; plain http
@@ -144,6 +175,9 @@ func (c *Client) post(ctx context.Context, path, channelToken string, body any) 
 		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if err := c.pace(ctx); err != nil {
+		return nil, nil, err
+	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

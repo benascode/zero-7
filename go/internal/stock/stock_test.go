@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestMoneyAndCodes(t *testing.T) {
@@ -476,5 +478,38 @@ func TestImportUpdatesMasterDataOfExistingVariants(t *testing.T) {
 	f.names["7"] = "Alt"
 	if _, err := Import(ctx, c, rows, ImportOptions{Reference: "r"}); err != nil || len(f.updates) != 0 {
 		t.Fatalf("updated without Update: %v %v", err, f.updates)
+	}
+}
+
+// The gateways limit requests per client address: the client keeps the interval.
+func TestClientPacesRequests(t *testing.T) {
+	var mu sync.Mutex
+	var seen []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		seen = append(seen, time.Now())
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	}))
+	defer srv.Close()
+	c := &Client{APIURL: srv.URL, HTTP: srv.Client(), Interval: 40 * time.Millisecond}
+	for range 4 {
+		if err := c.GQL(context.Background(), "{ x }", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	at := slices.Clone(seen)
+	mu.Unlock()
+	for i := 1; i < len(at); i++ {
+		if d := at[i].Sub(at[i-1]); d < 35*time.Millisecond {
+			t.Errorf("request %d after %v, want at least 40ms", i, d)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Interval = time.Hour
+	if err := c.GQL(ctx, "{ x }", nil, nil); err == nil {
+		t.Error("want error from a cancelled context while waiting")
 	}
 }
