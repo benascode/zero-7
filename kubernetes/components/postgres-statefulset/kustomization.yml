@@ -1,0 +1,61 @@
+# PostgreSQL as a plain StatefulSet: one instance, no operator. For on-prem and OpenShift
+# clusters where CloudNativePG cannot be installed (e.g. a managed OpenShift without cluster
+# rights); use it instead of the cloudnative-pg component. Trade-offs: no failover and no
+# point-in-time recovery, nightly pg_dump backups instead (backup.yml).
+# Needs the secret zero7-db-admin (key DB_ADMIN_PASSWORD): see the overlay templates.
+# The TLS secret zero7-db-tls comes from zero7ctl deploy (like the NATS certificate); for
+# GitOps add the component postgres-statefulset-gitops (zero7ctl gitops does it).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - statefulset.yml
+  - service.yml
+  - networkpolicy.yml
+  - backup.yml
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: zero7-api
+    patch: |-
+      - op: replace
+        path: /data/DB_HOST
+        value: zero7-db
+      - op: add
+        path: /data/DB_SSL_CA_FILE
+        value: /etc/zero7/db-ca/ca.crt
+      - op: replace
+        path: /data/DB_SSL_ROOT_CERT
+        value: /etc/zero7/db-ca/ca.crt
+  # The private CA of the database for every database client (verify-full).
+  - target:
+      kind: (Deployment|Job)
+      name: zero7-(api|worker|migrate|inventory|inventory-migrate|notification|notification-migrate|pos|pos-migrate|db-setup)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: db-ca, mountPath: /etc/zero7/db-ca, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: db-ca
+          secret: { secretName: zero7-db-tls, items: [{ key: ca.crt, path: ca.crt }] }
+  # The commerce database lives here too: db-setup refuses an empty DB_PASSWORD. It also
+  # mounts the backup volume once, so that a StorageClass with WaitForFirstConsumer binds
+  # it right away (GitOps waits for every object of the platform phase to be ready).
+  - target:
+      kind: Job
+      name: zero7-db-setup
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: COMMERCE_DB_REQUIRED, value: 'true' }
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: backup, mountPath: /backup, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: backup
+          persistentVolumeClaim: { claimName: zero7-db-backup, readOnly: true }

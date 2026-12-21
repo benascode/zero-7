@@ -1,5 +1,5 @@
 import { formatChf, parseChf, rappen, roundTo5Rappen } from '@zero7/shared';
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError, errorText } from './api/client';
 import { findVariantByGtin } from './api/inventory';
 import {
@@ -12,6 +12,7 @@ import {
   openSession,
   pairDevice,
   type ClosingReport,
+  type ManagedRegister,
   type PaymentMethod,
   type Register,
 } from './api/pos';
@@ -22,6 +23,7 @@ import {
   loadPendingSale,
   type PendingSale,
 } from './pending-sale';
+import { registerKind } from './registers';
 import { isValidGtin } from './scanner';
 import { useScanner } from './use-scanner';
 
@@ -48,7 +50,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   // The register this device is paired with (spec A2); null: not paired yet.
   const [register, setRegister] = useState<Register | null | undefined>(undefined);
   const [code, setCode] = useState('');
-  const [registers, setRegisters] = useState<(Register & { paired: boolean })[]>([]);
+  const [registers, setRegisters] = useState<ManagedRegister[]>([]);
   const [sessionId, setSessionId] = useState<string | null | undefined>(undefined);
   // A sale with an unknown outcome is restored after a reload and stays locked (pending-sale.ts).
   const [restored] = useState(() => loadPendingSale());
@@ -65,26 +67,61 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const [report, setReport] = useState<ClosingReport | null>(null);
   const total = cartTotal(lines);
 
+  // Again on every visit: another device may have taken over this register meanwhile. A sale
+  // with an unknown outcome keeps a known register until it is settled (after a reload the
+  // register is still loaded). Only the newest answer counts: a pairing in between wins.
+  const deviceRequest = useRef(0);
+  const registerKnown = register !== undefined;
   useEffect(() => {
+    if (!active || (locked && registerKnown)) return;
+    const request = ++deviceRequest.current;
+    // Counts as a running request: no payment starts before the binding is confirmed.
+    setPending((n) => n + 1);
     fetchDevice()
-      .then(setRegister)
-      .catch((e: unknown) => setLoadError(errorText(e)));
+      .then((device) => {
+        if (request !== deviceRequest.current) return;
+        setRegister((prev) => (prev && device?.id === prev.id ? prev : device));
+      })
+      .catch((e: unknown) => {
+        if (request !== deviceRequest.current) return;
+        // Only the first load is fatal; a failed check on a later visit is a notice.
+        if (registerKnown) setNotice({ kind: 'error', text: errorText(e) });
+        else setLoadError(errorText(e));
+      })
+      .finally(() => setPending((n) => n - 1));
+    return () => {
+      deviceRequest.current++;
+    };
+  }, [active, locked, registerKnown]);
+  const paired = useCallback((r: Register) => {
+    deviceRequest.current++;
+    setRegister(r);
   }, []);
 
   // Store management pairs a new device directly with one of the registers.
+  // Again on every visit: registers created meanwhile (view Kassen) appear.
   useEffect(() => {
-    if (register !== null || !canManage) return;
+    if (register !== null || !canManage || !active) return;
+    let current = true;
     fetchRegisters()
-      .then(setRegisters)
-      .catch((e: unknown) => setNotice({ kind: 'error', text: errorText(e) }));
-  }, [register, canManage]);
+      .then((list) => current && setRegisters(list))
+      .catch((e: unknown) => current && setNotice({ kind: 'error', text: errorText(e) }));
+    return () => {
+      current = false;
+    };
+  }, [register, canManage, active]);
 
+  // Without a register (e.g. taken over by another device) there is no session either.
   useEffect(() => {
-    if (!register) return;
     setSessionId(undefined);
+    if (!register) return;
+    let current = true;
     fetchCurrentSession()
-      .then((s) => setSessionId(s?.id ?? null))
-      .catch((e: unknown) => setLoadError(errorText(e)));
+      .then((s) => current && setSessionId(s?.id ?? null))
+      .catch((e: unknown) => current && setLoadError(errorText(e)));
+    return () => {
+      current = false;
+    };
   }, [register]);
 
   const run = useCallback(async (action: () => Promise<void>) => {
@@ -122,7 +159,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     });
   }
 
-  useScanner((code) => void addByCode(code), active && !!sessionId && !locked);
+  useScanner((code) => void addByCode(code), active && !!register && !!sessionId && !locked);
 
   /**
    * Sends the sale; the cart stays frozen until the outcome is known. Only a rejection of
@@ -213,7 +250,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            setRegister(await pairDevice(code));
+            paired(await pairDevice(code));
             setCode('');
           });
         }}
@@ -249,14 +286,14 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                 onClick={() =>
                   void run(async () => {
                     const pairing = await createPairing(r.id);
-                    setRegister(await pairDevice(pairing.code));
+                    paired(await pairDevice(pairing.code));
                   })
                 }
                 className="min-h-14 rounded-xl border border-line bg-white px-4 text-left active:bg-sand"
               >
                 <span className="block font-medium">{r.name}</span>
                 <span className="block text-sm text-muted">
-                  {r.cashDrawer ? 'Zentrale Kasse mit Bargeld' : 'Mobil: TWINT und Karte'}
+                  {registerKind(r)}
                   {r.paired && ' · ersetzt das bisher gekoppelte Gerät'}
                 </span>
               </button>

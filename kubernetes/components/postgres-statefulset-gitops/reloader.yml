@@ -1,0 +1,35 @@
+# The kubelet updates the mounted secret and ConfigMap after a change; the sidecar tells
+# PostgreSQL every hour to reload configuration, pg_hba.conf and certificate (harmless when
+# nothing changed). It sends SIGHUP to the server process (shared process namespace, same
+# user), so it needs no database login.
+- op: add
+  path: /spec/template/spec/shareProcessNamespace
+  value: true
+- op: add
+  path: /spec/template/spec/containers/-
+  value:
+    name: tls-reloader
+    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    command: ['sh', '-c']
+    args:
+      - |
+        while sleep 3600; do
+          pid="$(head -n 1 /var/run/postgresql/.s.PGSQL.5432.lock 2>/dev/null)"
+          kill -HUP "$pid" 2>/dev/null || echo "reload failed"
+        done
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ['ALL']
+    volumeMounts:
+      - name: run
+        mountPath: /var/run/postgresql
+        readOnly: true

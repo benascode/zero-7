@@ -2,15 +2,18 @@ import { useState } from 'react';
 import { cameraAvailable } from './camera';
 import { CameraScanner } from './CameraScanner';
 import { Kasse } from './Kasse';
+import { Kassen } from './Kassen';
 import { Lager } from './lager/Lager';
 import { Login } from './Login';
 import { useSession } from './use-session';
 
-type View = 'kasse' | 'lager';
+type View = 'kasse' | 'lager' | 'kassen';
 
-const VIEWS: Array<{ id: View; label: string }> = [
+const VIEWS: Array<{ id: View; label: string; manage?: boolean }> = [
   { id: 'kasse', label: 'Kasse' },
   { id: 'lager', label: 'Lager' },
+  // Store management only: registers and pairing codes.
+  { id: 'kassen', label: 'Kassen', manage: true },
 ];
 
 /** On a phone the stock view starts, on a tablet the till. */
@@ -29,16 +32,20 @@ export function App() {
     return <Login error={session.error} onLogin={login} />;
   }
 
+  const canManage = ['ManagePos', 'SuperAdmin'].some((p) => session.user.permissions.includes(p));
+  // After a change of user the management view may no longer be allowed.
+  const shown: View = view === 'kassen' && !canManage ? 'kasse' : view;
+
   return (
     <div className="flex h-full flex-col">
       <nav className="flex items-center gap-2 border-b border-line bg-white px-3 py-2">
-        {VIEWS.map((v) => (
+        {VIEWS.filter((v) => !v.manage || canManage).map((v) => (
           <button
             key={v.id}
             type="button"
-            aria-current={view === v.id ? 'page' : undefined}
+            aria-current={shown === v.id ? 'page' : undefined}
             onClick={() => setView(v.id)}
-            className={`min-h-11 rounded-xl px-4 font-medium ${view === v.id ? 'bg-ink text-cream' : 'text-muted active:bg-sand'}`}
+            className={`min-h-11 rounded-xl px-4 font-medium ${shown === v.id ? 'bg-ink text-cream' : 'text-muted active:bg-sand'}`}
           >
             {v.label}
           </button>
@@ -68,14 +75,20 @@ export function App() {
         </p>
       )}
       {/* Both views stay mounted: switching to stock does not drop the cart. */}
-      <div className="min-h-0 flex-1" hidden={view !== 'kasse'}>
-        <Kasse
-          active={view === 'kasse'}
-          canManage={['ManagePos', 'SuperAdmin'].some((p) => session.user.permissions.includes(p))}
-        />
+      <div className="min-h-0 flex-1" hidden={shown !== 'kasse'}>
+        <Kasse active={shown === 'kasse'} canManage={canManage} />
       </div>
-      <div className="min-h-0 flex-1" hidden={view !== 'lager'}>
-        <Lager active={view === 'lager'} user={session.user} onSessionLost={() => void refresh()} />
+      {canManage && (
+        <div className="min-h-0 flex-1" hidden={shown !== 'kassen'}>
+          <Kassen active={shown === 'kassen'} />
+        </div>
+      )}
+      <div className="min-h-0 flex-1" hidden={shown !== 'lager'}>
+        <Lager
+          active={shown === 'lager'}
+          user={session.user}
+          onSessionLost={() => void refresh()}
+        />
       </div>
     </div>
   );

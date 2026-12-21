@@ -123,11 +123,22 @@ const NATSTLSSecret = "zero7-nats-tls" //nolint:gosec // G101: the name of a Sec
 // natsHosts are the names clients use for the NATS service inside the cluster.
 var natsHosts = []string{"zero7-nats", "zero7-nats.zero7.svc", "zero7-nats.zero7.svc.cluster.local"}
 
-// ensureNATSTLS creates the TLS secret of NATS, or renews it when it is invalid or expires
-// within 30 days. It returns the digest of certificate and CA (NATSTLSAnnotation). The
-// secret is read without logging: it holds the private key.
-func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, error) {
-	args := []string{"-n", Namespace, "get", "secret", NATSTLSSecret, "-o", "json", "--ignore-not-found"}
+// DBTLSSecret holds the private CA and the server certificate of the database of the
+// postgres-statefulset component (StatefulSet DBStatefulSet).
+const DBTLSSecret = "zero7-db-tls" //nolint:gosec // G101: the name of a Secret, not a credential
+
+// DBStatefulSet is the database of the postgres-statefulset component.
+const DBStatefulSet = "zero7-db"
+
+// dbHosts are the names clients use for the database service inside the cluster.
+var dbHosts = []string{"zero7-db", "zero7-db.zero7.svc", "zero7-db.zero7.svc.cluster.local"}
+
+// ensureTLS creates a TLS secret (private CA and server certificate for hosts), or renews
+// it when it is invalid or expires within 30 days. It returns the digest of certificate
+// and CA (NATSTLSAnnotation, DBTLSAnnotation). The secret is read without logging: it
+// holds the private key.
+func (k Kubernetes) ensureTLS(ctx context.Context, name string, hosts []string, now time.Time) (string, error) {
+	args := []string{"-n", Namespace, "get", "secret", name, "-o", "json", "--ignore-not-found"}
 	if k.Context != "" {
 		args = append([]string{"--context", k.Context}, args...)
 	}
@@ -135,7 +146,7 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "zero7-nats-tls-")
+	dir, err := os.MkdirTemp("", "zero7-tls-")
 	if err != nil {
 		return "", err
 	}
@@ -146,7 +157,7 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 			Data map[string][]byte `json:"data"`
 		}
 		if err := json.Unmarshal(out, &secret); err != nil {
-			return "", fmt.Errorf("secret %s: %w", NATSTLSSecret, err)
+			return "", fmt.Errorf("secret %s: %w", name, err)
 		}
 		for key, file := range map[string]string{"ca.crt": pki.CAFile, "tls.crt": pki.CertFile, "tls.key": pki.KeyFile} {
 			if b, ok := secret.Data[key]; ok {
@@ -156,7 +167,7 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 			}
 		}
 	}
-	created, err := pki.EnsureServerTLS(dir, natsHosts, now)
+	created, err := pki.EnsureServerTLS(dir, hosts, now)
 	if err != nil {
 		return "", err
 	}
@@ -182,7 +193,7 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 		"kind":       "Secret",
 		"type":       "Opaque",
 		"metadata": map[string]any{
-			"name":      NATSTLSSecret,
+			"name":      name,
 			"namespace": Namespace,
 			"labels":    map[string]string{"app.kubernetes.io/part-of": "zero7"},
 		},
@@ -191,7 +202,7 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(k.Log, "-> new TLS certificate for NATS (secret %s)\n", NATSTLSSecret)
+	fmt.Fprintf(k.Log, "-> new TLS certificate (secret %s)\n", name)
 	if err := k.kubectl(ctx, manifest, "apply", "--server-side", "--force-conflicts", "--field-manager", "zero7ctl", "-f", "-"); err != nil {
 		return "", err
 	}
@@ -201,7 +212,11 @@ func (k Kubernetes) ensureNATSTLS(ctx context.Context, now time.Time) (string, e
 // Apply runs the phases in order and waits for migrations and rollouts.
 func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
 	apply := []string{"apply", "--server-side", "--force-conflicts", "--field-manager", "zero7ctl", "-f", "-"}
-	digest := ""
+	withDB, err := hasObject(p.Platform, "StatefulSet", DBStatefulSet)
+	if err != nil {
+		return err
+	}
+	var digests tlsDigests
 	steps := []struct {
 		stdin []byte
 		args  []string
@@ -218,11 +233,19 @@ func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
 		{p.Apps, apply},
 		{nil, []string{"-n", Namespace, "rollout", "status", "deployment", "-l", PartOfSelector, "--timeout", k.RolloutTimeout.String()}},
 	}
+	if withDB {
+		// A changed certificate or pg_hba.conf restarts the database: the migrations must not
+		// start against the instance that is about to stop.
+		wait := steps[4]
+		wait.stdin, wait.args = nil, []string{"-n", Namespace, "rollout", "status", "statefulset", DBStatefulSet,
+			"--timeout", k.RolloutTimeout.String()}
+		steps = slices.Insert(steps, 4, wait)
+	}
 	for i, s := range steps {
 		stdin := s.stdin
-		if digest != "" && stdin != nil {
+		if digests.nats != "" && stdin != nil {
 			var err error
-			if stdin, err = annotateTLS(stdin, digest); err != nil {
+			if stdin, err = annotateTLS(stdin, digests); err != nil {
 				return err
 			}
 		}
@@ -230,10 +253,16 @@ func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
 			return err
 		}
 		if i == 0 {
-			// After the namespace exists: the event bus and its clients need the certificate.
+			// After the namespace exists: the event bus (and the database of the
+			// postgres-statefulset component) and their clients need the certificates.
 			var err error
-			if digest, err = k.ensureNATSTLS(ctx, time.Now()); err != nil {
+			if digests.nats, err = k.ensureTLS(ctx, NATSTLSSecret, natsHosts, time.Now()); err != nil {
 				return err
+			}
+			if withDB {
+				if digests.db, err = k.ensureTLS(ctx, DBTLSSecret, dbHosts, time.Now()); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -245,9 +274,17 @@ func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
 // them out with the normal apply, and a retried deployment converges to the same state.
 const NATSTLSAnnotation = "zero7.ch/nats-tls"
 
+// DBTLSAnnotation does the same for the database certificate of the postgres-statefulset
+// component (a renewal brings a new CA, which the clients read only at start).
+const DBTLSAnnotation = "zero7.ch/db-tls"
+
+// tlsDigests are the certificate digests of a rollout; db is empty without the
+// postgres-statefulset component.
+type tlsDigests struct{ nats, db string }
+
 // annotateTLS sets NATSTLSAnnotation on the pod templates of all Deployments and of the
-// NATS StatefulSet in the manifests.
-func annotateTLS(manifests []byte, digest string) ([]byte, error) {
+// NATS StatefulSet, and DBTLSAnnotation on the Deployments and the database StatefulSet.
+func annotateTLS(manifests []byte, digests tlsDigests) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifests))
 	var out bytes.Buffer
 	for {
@@ -264,9 +301,12 @@ func annotateTLS(manifests []byte, digest string) ([]byte, error) {
 		}
 		root := doc.Content[0]
 		kind, name := scalar(root, "kind"), scalar(mapping(root, "metadata"), "name")
-		if kind == "Deployment" || (kind == "StatefulSet" && name == "zero7-nats") {
-			if meta := mapping(mapping(mapping(root, "spec"), "template"), "metadata"); meta != nil {
-				setAnnotation(meta, NATSTLSAnnotation, digest)
+		if meta := mapping(mapping(mapping(root, "spec"), "template"), "metadata"); meta != nil {
+			if kind == "Deployment" || (kind == "StatefulSet" && name == "zero7-nats") {
+				setAnnotation(meta, NATSTLSAnnotation, digests.nats)
+			}
+			if digests.db != "" && (kind == "Deployment" || (kind == "StatefulSet" && name == DBStatefulSet)) {
+				setAnnotation(meta, DBTLSAnnotation, digests.db)
 			}
 		}
 		b, err := yaml.Marshal(&doc)
@@ -318,8 +358,9 @@ func annotateConfig(manifests []byte) ([]byte, error) {
 	for _, d := range docs {
 		root := d.Content[0]
 		kind, name := scalar(root, "kind"), scalar(mapping(root, "metadata"), "name")
-		// NATS reads its configuration (logins, permissions) only at start, like the services.
-		if kind == "Deployment" || (kind == "StatefulSet" && name == "zero7-nats") {
+		// NATS reads its configuration (logins, permissions) only at start, like the services;
+		// the database StatefulSet restarts for a changed pg_hba.conf.
+		if kind == "Deployment" || (kind == "StatefulSet" && (name == "zero7-nats" || name == DBStatefulSet)) {
 			template := mapping(mapping(root, "spec"), "template")
 			names := map[string]bool{}
 			configMapRefs(mapping(template, "spec"), names)
@@ -369,4 +410,32 @@ func configMapRefs(n *yaml.Node, names map[string]bool) {
 	for _, c := range n.Content {
 		configMapRefs(c, names)
 	}
+}
+
+// hasObject reports whether the manifests contain an object of kind with name.
+func hasObject(manifests []byte, kind, name string) (bool, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(manifests))
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("parse manifests: %w", err)
+		}
+		if len(doc.Content) == 0 {
+			continue
+		}
+		root := doc.Content[0]
+		if scalar(root, "kind") == kind && scalar(mapping(root, "metadata"), "name") == name {
+			return true, nil
+		}
+	}
+}
+
+// HasDatabaseStatefulSet reports whether rendered manifests use the postgres-statefulset
+// component.
+func HasDatabaseStatefulSet(manifests []byte) (bool, error) {
+	return hasObject(manifests, "StatefulSet", DBStatefulSet)
 }

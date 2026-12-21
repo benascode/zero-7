@@ -2,7 +2,7 @@
 
 /*
  * Designsystem zero-7: ruhig, warm, produktzentriert.
- * Systemschriften (keine externen Fonts: schneller, datenschutzfreundlich, CSP-konform).
+ * System fonts (no external fonts: faster, privacy-friendly, CSP-compliant).
  */
 @theme {
   --font-sans:

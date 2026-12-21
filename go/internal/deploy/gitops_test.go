@@ -15,6 +15,10 @@ apiVersion: v1
 kind: ConfigMap
 metadata: {name: zero7-api, namespace: zero7}
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: zero7-db-backup, namespace: zero7}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -46,7 +50,7 @@ func TestGitOpsWritesPhasesInRolloutOrder(t *testing.T) {
 	want := map[string][]string{
 		"10-namespace/manifests.yml":  {"kind: Namespace", `argocd.argoproj.io/sync-wave: "0"`},
 		"20-platform/manifests.yml":   {"kind: ConfigMap", `sync-wave: "1"`},
-		"30-db-setup/manifests.yml":   {"zero7-db-setup", `sync-wave: "2"`, "Force=true,Replace=true", `kustomize.toolkit.fluxcd.io/force: "Enabled"`},
+		"30-db-setup/manifests.yml":   {"zero7-db-setup", "zero7-db-backup", `sync-wave: "2"`, "Force=true,Replace=true", `kustomize.toolkit.fluxcd.io/force: "Enabled"`},
 		"40-migrations/manifests.yml": {"zero7-api-migrate", `sync-wave: "3"`, "keep: \"yes\""},
 		"50-apps/manifests.yml":       {"kind: Deployment", `sync-wave: "4"`},
 		"kustomization.yml":           {"  - 10-namespace\n  - 20-platform\n  - 30-db-setup\n  - 40-migrations\n  - 50-apps\n"},

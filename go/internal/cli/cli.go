@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,6 +59,7 @@ type stockOptions struct {
 	connectTo string
 	insecure  bool
 	timeout   time.Duration
+	rate      float64
 	shopLoc   string
 	storeLoc  string
 }
@@ -367,9 +369,19 @@ func runGitOps(ctx context.Context, o *options, name, out string, stdout, stderr
 	if err != nil {
 		return err
 	}
-	manifests, err := deploy.RenderWith(ctx, run, filepath.Join(root, "kubernetes"), t, rel, o.kubectl, deploy.GitOpsComponent)
+	k8sDir := filepath.Join(root, "kubernetes")
+	manifests, err := deploy.RenderWith(ctx, run, k8sDir, t, rel, o.kubectl, deploy.GitOpsComponent)
 	if err != nil {
 		return err
+	}
+	// The database of the postgres-statefulset component needs its certificate from cert-manager.
+	if withDB, err := deploy.HasDatabaseStatefulSet(manifests); err != nil {
+		return err
+	} else if withDB {
+		if manifests, err = deploy.RenderWith(ctx, run, k8sDir, t, rel, o.kubectl,
+			deploy.GitOpsComponent, deploy.DBGitOpsComponent); err != nil {
+			return err
+		}
 	}
 	files, err := deploy.GitOps(manifests, t, rel)
 	if err != nil {
@@ -438,6 +450,7 @@ func newStockCmd(o *options, stdout, stderr io.Writer) *cobra.Command {
 		f.StringVar(&so.connectTo, "connect-to", "", "dial this host:port for every request (keeps the public host names)")
 		f.BoolVar(&so.insecure, "insecure", false, "skip TLS certificate checks (local stacks with their own CA only)")
 		f.DurationVar(&so.timeout, "timeout", time.Minute, "timeout per request")
+		f.Float64Var(&so.rate, "rate", 10, "maximum requests per second (below the gateway limits per client address; 0: no limit)")
 		_ = c.MarkFlagRequired("api-url")
 	}
 
@@ -551,12 +564,20 @@ func stockClient(ctx context.Context, so *stockOptions) (*stock.Client, error) {
 	if err := stock.CheckURL(so.apiURL); err != nil {
 		return nil, err
 	}
+	// 0 (no limit) or 0.001 to 1e9: outside, the interval would not fit a time.Duration or
+	// round to no limit at all.
+	if math.IsNaN(so.rate) || so.rate < 0 || (so.rate > 0 && so.rate < 0.001) || so.rate > 1e9 {
+		return nil, errors.New("--rate must be 0 (no limit) or between 0.001 and 1e9 requests per second")
+	}
 	password := os.Getenv(passwordEnv)
 	if password == "" {
 		return nil, fmt.Errorf("set %s to the password of %s", passwordEnv, so.user)
 	}
 	c := &stock.Client{APIURL: so.apiURL, HTTP: &http.Client{Transport: httpx.Transport(so.connectTo, so.insecure),
 		Timeout: so.timeout, CheckRedirect: stock.NoRedirects}}
+	if so.rate > 0 {
+		c.Interval = time.Duration(float64(time.Second) / so.rate)
+	}
 	if err := c.Login(ctx, so.user, password); err != nil {
 		return nil, err
 	}

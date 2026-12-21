@@ -1,0 +1,33 @@
+# The database is reachable only by the services, their migration jobs, the db-setup job
+# and the backup and restore jobs
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-db-statefulset
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - zero7-api
+                  - zero7-worker
+                  - zero7-migrate
+                  - zero7-inventory
+                  - zero7-inventory-migrate
+                  - zero7-notification
+                  - zero7-notification-migrate
+                  - zero7-pos
+                  - zero7-pos-migrate
+                  - zero7-db-setup
+                  - zero7-db-backup
+                  - zero7-db-restore
+      ports:
+        - port: 5432

@@ -203,6 +203,58 @@ jobs:
               -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               - < "$RUNNER_TEMP/$target.yml"
           done
+      # The postgres-statefulset component (instead of CloudNativePG), without and with GitOps.
+      - name: PostgreSQL StatefulSet variants
+        shell: bash # with pipefail: a failed build fails the step
+        run: |
+          for variant in postgres-statefulset postgres-statefulset-gitops; do
+            echo "== $variant"
+            "$RUNNER_TEMP/kubectl" kustomize "ci/variants/$variant" |
+              docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+                -strict -summary -kubernetes-version 1.37.4 \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          done
+      # The documented switch (kubernetes/README.md) of on-prem and OpenShift to the component.
+      - name: On-prem and OpenShift with the PostgreSQL StatefulSet
+        shell: bash # with pipefail: a failed render fails the step
+        run: |
+          variant="$RUNNER_TEMP/variant"
+          mkdir -p "$variant"
+          cp -r kubernetes "$variant/"
+          for target in onprem openshift; do
+            echo "== $target"
+            sed -i \
+              -e '\#^  - ../../components/cloudnative-pg$#d' \
+              -e 's#^  \# - ../../components/postgres-statefulset$#  - ../../components/postgres-statefulset#' \
+              -e 's#^  \# - name: zero7-db-admin$#  - name: zero7-db-admin#' \
+              -e 's#^  \#   \(namespace\|envs\|options\):#    \1:#' \
+              "$variant/kubernetes/overlays/$target/kustomization.yml"
+            "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" --root "$variant" |
+              tee "$RUNNER_TEMP/variant-$target.yml" |
+              docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+                -strict -summary -kubernetes-version 1.37.4 \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+            # "<kind> <name>" per document: the switch must yield the secret and the StatefulSet.
+            awk '/^---$/ { print k, n; k = n = ""; m = 0; next }
+              /^kind: / { k = $2 } /^metadata:/ { m = 1; ind = ""; next }
+              m && ind == "" { match($0, /^ +/); ind = substr($0, 1, RLENGTH) }
+              m && index($0, ind "name: ") == 1 { n = $2; m = 0 } /^[a-z]/ { m = 0 }
+              END { print k, n }' "$RUNNER_TEMP/variant-$target.yml" > "$RUNNER_TEMP/objects-$target.txt"
+            for want in '^Secret zero7-db-admin$' '^StatefulSet zero7-db$' '^CronJob zero7-db-backup$'; do
+              if ! grep -q "$want" "$RUNNER_TEMP/objects-$target.txt"; then
+                echo "::error::$target lacks $want"
+                exit 1
+              fi
+            done
+            if grep -q '^Cluster ' "$RUNNER_TEMP/objects-$target.txt"; then
+              echo "::error::$target still renders the CloudNativePG cluster"
+              exit 1
+            fi
+          done
       # GitOps releases (release.yml) of the cloud targets; on-prem and OpenShift need
       # External Secrets for GitOps and are refused with their local settings files.
       - name: GitOps releases

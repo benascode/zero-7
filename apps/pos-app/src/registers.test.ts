@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest';
+import { hasCentralRegister, pairingValidity, registerKind } from './registers';
+
+describe('registers', () => {
+  it('names the kind of register', () => {
+    expect(registerKind({ cashDrawer: true })).toBe('Zentrale Kasse mit Bargeld');
+    expect(registerKind({ cashDrawer: false })).toBe('Mobil: TWINT und Karte');
+  });
+
+  it('shows the validity of a pairing code in Swiss time', () => {
+    // 13:35 UTC is 14:35 in Zurich in winter.
+    expect(pairingValidity('2026-12-21T13:35:00.000Z')).toBe('gültig bis 14:35 Uhr');
+  });
+
+  it('knows whether the central register exists', () => {
+    expect(hasCentralRegister([])).toBe(false);
+    expect(hasCentralRegister([{ cashDrawer: false }, { cashDrawer: true }])).toBe(true);
+  });
+});

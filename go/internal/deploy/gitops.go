@@ -17,6 +17,10 @@ import (
 // GitOpsComponent is added to the overlay for GitOps releases (kubernetes/components/gitops).
 const GitOpsComponent = "gitops"
 
+// DBGitOpsComponent is added as well when the release contains the database of the
+// postgres-statefulset component (kubernetes/components/postgres-statefulset-gitops).
+const DBGitOpsComponent = "postgres-statefulset-gitops"
+
 // gitopsPhases are the directories of a GitOps release in rollout order, with the same
 // ordering zero7ctl deploy applies: an Argo CD sync wave each, and one Flux Kustomization
 // each that depends on the one before and waits until its objects are ready (jobs complete).
@@ -57,6 +61,10 @@ func GitOps(manifests []byte, t Target, rel Release) (map[string][]byte, error) 
 		switch kind {
 		case "Namespace":
 			phase = 0
+		case "PersistentVolumeClaim":
+			// A claim without a pod in its own phase stays pending with a WaitForFirstConsumer
+			// StorageClass: the db-setup job mounts the backup volume once and binds it.
+			phase = 2
 		case "Deployment", "HorizontalPodAutoscaler":
 			// An autoscaler without its target is degraded: it syncs with the deployment.
 			phase = 4
