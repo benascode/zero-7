@@ -5,3 +5,6 @@
 10015	INFO	(Informational: cache-control review; hashed assets are immutable, HTML no-cache)
 10049	INFO	(Informational: storable/non-storable content)
 10109	INFO	(Informational: modern web application detected)
+10031	IGNORE	(/konto reflects no request values; the matches are the server-generated Next.js server action ids in hidden inputs, and React escapes all attributes)
+10111	INFO	(Informational: the account page has a sign-in form)
+10202	IGNORE	(Next.js server actions accept only POST and reject requests whose Origin does not match the Host; session cookies are SameSite=Lax)
