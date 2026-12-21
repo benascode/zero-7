@@ -1,0 +1,79 @@
+# OpenShift 4.x / OKD: everything runs in the cluster like on-prem (PostgreSQL with
+# CloudNativePG from OperatorHub, object storage with SeaweedFS), pods under the
+# restricted-v2 SCC, traffic through Routes. Secrets from local, uncommitted files
+# (or Vault/OpenBao with the external-secrets component).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/cloudnative-pg
+  - ../../components/seaweedfs
+  - ../../components/s3-keys
+  - ../../components/openshift
+
+# Templates: secrets.env.example -> secrets.env, s3.env.example -> s3.env (gitignored)
+secretGenerator:
+  - name: zero7-api-secrets
+    namespace: zero7
+    envs: [secrets.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-inventory-secrets
+    namespace: zero7
+    envs: [inventory.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-notification-secrets
+    namespace: zero7
+    envs: [notification.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-smtp
+    namespace: zero7
+    envs: [smtp.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-pos-secrets
+    namespace: zero7
+    envs: [pos.env]
+    options: { disableNameSuffixHash: true }
+  - name: zero7-s3-credentials
+    namespace: zero7
+    envs: [s3.env]
+    options: { disableNameSuffixHash: true }
+
+patches:
+  - target: { kind: ConfigMap, name: zero7-api }
+    patch: |-
+      - op: replace
+        path: /data/PUBLIC_API_URL
+        value: https://api.zero-7.ch
+      - op: replace
+        path: /data/SHOP_URL
+        value: https://www.zero-7.ch
+      - op: replace
+        path: /data/ASSET_URL_PREFIX
+        value: https://api.zero-7.ch/assets/
+      - op: replace
+        path: /data/CORS_ORIGINS
+        value: https://www.zero-7.ch,https://kasse.zero-7.ch
+  - target: { kind: Route, name: zero7-shop }
+    patch: |-
+      - { op: replace, path: /spec/host, value: www.zero-7.ch }
+  - target: { kind: Route, name: 'zero7-((inventory|pos-service)-)?api' }
+    patch: |-
+      - { op: replace, path: /spec/host, value: api.zero-7.ch }
+  - target: { kind: Route, name: 'zero7-pos-app(-admin-api)?|zero7-(inventory|pos-service)-pos' }
+    patch: |-
+      - { op: replace, path: /spec/host, value: kasse.zero-7.ch }
+  # CloudNativePG from OperatorHub runs in openshift-operators, not cnpg-system
+  - target: { kind: NetworkPolicy, name: allow-db }
+    patch: |-
+      - op: replace
+        path: /spec/ingress/2/from/0/namespaceSelector/matchLabels
+        value:
+          kubernetes.io/metadata.name: openshift-operators
+  - target: { kind: ConfigMap, name: zero7-shop }
+    patch: |-
+      - { op: replace, path: /data/NEXT_PUBLIC_SITE_URL, value: https://www.zero-7.ch }
+      - { op: replace, path: /data/NEXT_PUBLIC_VENDURE_API_URL, value: https://api.zero-7.ch/shop-api }
+      - { op: replace, path: /data/ASSET_HOST, value: api.zero-7.ch }

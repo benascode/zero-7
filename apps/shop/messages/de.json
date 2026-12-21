@@ -1,0 +1,335 @@
+{
+  "meta": {
+    "title": "zero-7 – Kinderfachgeschäft in Zürich",
+    "description": "Kleider, Schuhe, Spielwaren, Kinderwagen und Autositze für Babys und Kinder. Online bestellen, im Laden in Zürich abholen."
+  },
+  "nav": {
+    "skip": "Zum Inhalt springen",
+    "new": "Neu",
+    "baby": "Baby",
+    "kids": "Kinder",
+    "shoes": "Schuhe",
+    "toys": "Spielwaren",
+    "strollers": "Kinderwagen & Autositze",
+    "search": "Suchen",
+    "account": "Konto",
+    "cart": "Warenkorb"
+  },
+  "home": {
+    "eyebrow": "Kinderfachgeschäft seit Jahren in Zürich",
+    "title": "Alles für die ersten Jahre. Ausgewählt, beraten, abholbereit.",
+    "lead": "Online stöbern und reservieren, im Laden an der Uraniastrasse abholen – oft noch am selben Tag.",
+    "ctaShop": "Sortiment entdecken",
+    "ctaPickup": "So funktioniert Click & Collect",
+    "byAge": "Nach Alter einkaufen",
+    "ages": {
+      "a0": "0–12 Monate",
+      "a1": "1–3 Jahre",
+      "a4": "4–7 Jahre",
+      "a8": "8–12 Jahre",
+      "a12": "Ab 12 Jahren"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Online bestellen und bezahlen oder reservieren",
+      "s2": "E-Mail abwarten: «bereit zur Abholung»",
+      "s3": "QR-Code im Laden zeigen – fertig"
+    },
+    "adviceTitle": "Beratung für Kinderwagen und Autositze",
+    "adviceText": "Wir nehmen uns Zeit. Probieren Sie Modelle im Laden aus, wir zeigen Ihnen die Montage im Auto."
+  },
+  "store": {
+    "title": "Besuchen Sie uns",
+    "address": "Uraniastrasse 35, 8001 Zürich",
+    "hours": "Öffnungszeiten",
+    "closed": "geschlossen",
+    "days": {
+      "mon": "Montag",
+      "tue": "Dienstag",
+      "wed": "Mittwoch",
+      "thu": "Donnerstag",
+      "fri": "Freitag",
+      "sat": "Samstag",
+      "sun": "Sonntag"
+    }
+  },
+  "footer": {
+    "jobs": "Jobs",
+    "contact": "Kontakt",
+    "imprint": "Impressum",
+    "privacy": "Datenschutz",
+    "terms": "AGB",
+    "language": "Sprache"
+  },
+  "catalog": {
+    "empty": "Hier gibt es im Moment keine Artikel.",
+    "from": "ab",
+    "soldOut": "Online ausverkauft",
+    "all": "Sortiment",
+    "filterAge": "Nach Alter filtern",
+    "allAges": "Alle Alter",
+    "count": "{count, plural, one {# Artikel} other {# Artikel}}",
+    "pages": "Seiten"
+  },
+  "search": {
+    "title": "Suchen",
+    "label": "Suchbegriff",
+    "placeholder": "Marke, Artikel, Grösse …",
+    "submit": "Suchen",
+    "results": "{count, plural, =0 {Nichts gefunden für «{term}»} one {# Treffer für «{term}»} other {# Treffer für «{term}»}}"
+  },
+  "product": {
+    "variant": "Grösse / Farbe",
+    "stock": {
+      "in": "Online verfügbar – abholbereit im Laden",
+      "low": "Nur noch wenige verfügbar",
+      "out": "Online ausverkauft – fragen Sie im Laden"
+    },
+    "quantity": "Menge",
+    "add": "In den Warenkorb",
+    "added": "Im Warenkorb.",
+    "toCart": "Zum Warenkorb",
+    "back": "Sortiment",
+    "pickupHint": "Click & Collect: online bezahlen und im Laden an der Uraniastrasse 35 abholen."
+  },
+  "cart": {
+    "title": "Warenkorb",
+    "empty": "Ihr Warenkorb ist leer.",
+    "continue": "Weiter einkaufen",
+    "checkout": "Zur Kasse",
+    "pickupNote": "Abholung im Laden in Zürich, ohne Versandkosten.",
+    "less": "eins weniger",
+    "more": "eins mehr",
+    "remove": "Entfernen",
+    "subtotal": "Zwischensumme",
+    "total": "Total",
+    "vat": "inkl. {rate} % MWST"
+  },
+  "checkout": {
+    "title": "Kasse",
+    "empty": "Ihr Warenkorb ist leer.",
+    "toShop": "Zum Sortiment",
+    "contact": "Kontakt",
+    "firstName": "Vorname",
+    "lastName": "Nachname",
+    "email": "E-Mail",
+    "phone": "Telefon (optional)",
+    "pickup": "Abholung",
+    "toPayment": "Weiter zur Zahlung",
+    "change": "Ändern",
+    "payment": "Zahlung",
+    "noPayment": "Online-Zahlung ist noch nicht eingerichtet. Bitte bestellen Sie im Laden.",
+    "testMode": "Testmodus: Es wird kein echtes Geld abgebucht (Testkarte 4242 4242 4242 4242).",
+    "demoNote": "Demo-Shop: Die Bestellung wird ohne echte Zahlung abgeschlossen.",
+    "payDemo": "Demo-Bestellung abschliessen",
+    "paying": "Zahlung läuft …",
+    "payNow": "Jetzt bezahlen",
+    "finishing": "Zahlung wird abgeschlossen …",
+    "backToPayment": "Zurück zur Zahlung"
+  },
+  "order": {
+    "title": "Danke für Ihre Bestellung",
+    "thanks": "Vielen Dank, {name}!",
+    "number": "Bestellnummer",
+    "mail": "Die Bestätigung geht an {email}.",
+    "pickup": "Wir melden uns per E-Mail, sobald Ihre Bestellung im Laden an der Uraniastrasse 35 bereitliegt. Bitte bringen Sie die Bestellnummer mit."
+  },
+  "account": {
+    "title": "Konto",
+    "signIn": "Anmelden",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "signUp": "Konto erstellen",
+    "firstName": "Vorname",
+    "lastName": "Nachname",
+    "newPassword": "Neues Passwort (mind. 10 Zeichen)",
+    "checkMail": "Fast geschafft: Bitte bestätigen Sie Ihre E-Mail-Adresse mit dem Link, den wir Ihnen geschickt haben.",
+    "forgot": "Passwort vergessen?",
+    "resetSent": "Falls ein Konto mit dieser Adresse besteht, haben wir einen Link geschickt.",
+    "sendReset": "Link senden",
+    "savePassword": "Passwort speichern",
+    "working": "Einen Moment …",
+    "verified": "Ihre E-Mail-Adresse ist bestätigt.",
+    "emailChanged": "Ihre neue E-Mail-Adresse ist bestätigt.",
+    "hello": "Hallo {name}",
+    "orders": "Bestellungen",
+    "noOrders": "Noch keine Bestellungen.",
+    "signOut": "Abmelden",
+    "resetTitle": "Neues Passwort"
+  },
+  "pickup": {
+    "lead": "Online auswählen und bezahlen, im Laden abholen – ohne Versandkosten.",
+    "hold": "Wir legen Ihre Bestellung 7 Tage zur Abholung bereit."
+  },
+  "errors": {
+    "generic": "Das hat nicht geklappt. Bitte versuchen Sie es nochmals.",
+    "network": "Der Shop ist gerade nicht erreichbar. Bitte später nochmals versuchen.",
+    "shipping": "Bitte wählen Sie die Abholung.",
+    "empty": "Ihr Warenkorb ist leer.",
+    "contact": "Bitte Name und eine gültige E-Mail-Adresse angeben.",
+    "insufficient_stock_error": "Davon ist nicht mehr genug verfügbar.",
+    "negative_quantity_error": "Ungültige Menge.",
+    "order_limit_error": "Diese Menge ist zu gross.",
+    "invalid_credentials_error": "E-Mail oder Passwort ist falsch.",
+    "not_verified_error": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.",
+    "password_validation_error": "Das Passwort braucht mindestens 10 Zeichen.",
+    "password_reset_token_invalid_error": "Der Link ist ungültig.",
+    "password_reset_token_expired_error": "Der Link ist abgelaufen. Bitte fordern Sie einen neuen an.",
+    "verification_token_invalid_error": "Der Link ist ungültig.",
+    "verification_token_expired_error": "Der Link ist abgelaufen.",
+    "identifier_change_token_invalid_error": "Der Link ist ungültig.",
+    "identifier_change_token_expired_error": "Der Link ist abgelaufen.",
+    "email_address_conflict_error": "Diese E-Mail-Adresse wird bereits verwendet.",
+    "payment_processing": "Die Zahlung wird noch verarbeitet. Bitte nicht nochmals bezahlen: Die Bestätigung kommt per E-Mail, sobald sie abgeschlossen ist.",
+    "payment_declined_error": "Die Zahlung wurde nicht abgeschlossen. Bitte nochmals versuchen oder eine andere Zahlungsart wählen.",
+    "payment_failed_error": "Die Zahlung ist fehlgeschlagen.",
+    "order_state_transition_error": "Die Bestellung ist unvollständig. Bitte Angaben prüfen."
+  },
+  "legal": {
+    "imprint": {
+      "title": "Impressum",
+      "operator": "Betreiberin",
+      "uid": "UID",
+      "representative": "Verantwortlich für den Inhalt",
+      "contact": "Kontakt",
+      "email": "E-Mail",
+      "phone": "Telefon",
+      "liabilityTitle": "Haftung und Urheberrecht",
+      "liability": "Wir prüfen die Inhalte dieser Website sorgfältig, übernehmen aber keine Gewähr für Vollständigkeit und Aktualität. Für Inhalte verlinkter Websites sind ausschliesslich deren Betreiber verantwortlich.",
+      "copyright": "Texte, Bilder und Gestaltung dieser Website sind urheberrechtlich geschützt. Produktbilder und Markennamen gehören den jeweiligen Herstellern."
+    },
+    "contact": {
+      "title": "Kontakt",
+      "lead": "Wir beraten Sie gerne persönlich im Laden – oder schreiben Sie uns.",
+      "visit": "Laden",
+      "reach": "E-Mail und Telefon",
+      "orders": "Ihre Online-Bestellungen finden Sie im",
+      "account": "Kundenkonto."
+    },
+    "jobs": {
+      "title": "Jobs",
+      "lead": "Sie lieben Kinderkleider, Spielzeug und gute Beratung? Dann passen Sie vielleicht in unser kleines Team.",
+      "none": "Im Moment haben wir keine offenen Stellen. Spontanbewerbungen lesen wir trotzdem gerne.",
+      "apply": "Bewerbung an:"
+    },
+    "privacy": {
+      "title": "Datenschutzerklärung",
+      "updated": "Stand: Dezember 2026",
+      "sections": [
+        {
+          "h": "Verantwortliche Stelle",
+          "p": [
+            "Verantwortlich für die Bearbeitung Ihrer Personendaten ist {operator}, Uraniastrasse 35, 8001 Zürich, {email}. Wir halten uns an das Schweizer Datenschutzgesetz (DSG)."
+          ]
+        },
+        {
+          "h": "Welche Daten wir bearbeiten",
+          "p": [
+            "Bei einer Bestellung: Name, E-Mail-Adresse, optional Telefonnummer, die bestellten Artikel und den Zahlungsstatus. Mit einem Kundenkonto zusätzlich Ihre Anmeldedaten (das Passwort nur als Hash) und Ihre bisherigen Bestellungen.",
+            "Beim Besuch der Website verarbeiten unsere Server technisch nötige Angaben (IP-Adresse, Zeitpunkt, aufgerufene Seite) für Betrieb und Sicherheit; diese Protokolle werden nach kurzer Zeit gelöscht."
+          ]
+        },
+        {
+          "h": "Wozu",
+          "p": [
+            "Wir verwenden die Daten, um Ihre Bestellung abzuwickeln, Sie über die Abholung zu informieren, Ihr Kundenkonto zu führen und gesetzliche Pflichten zu erfüllen. Wir verkaufen keine Daten und betreiben keine Werbe- oder Analyse-Tracker."
+          ]
+        },
+        {
+          "h": "Zahlung",
+          "p": [
+            "Online-Zahlungen wickelt Stripe ab (Stripe Payments Europe Ltd., Irland). Karten- und TWINT-Daten geben Sie direkt bei Stripe ein; sie erreichen unsere Systeme nicht. Stripe setzt dafür eigene Cookies zur Betrugsverhinderung und kann Daten in die USA übermitteln; die Übermittlung ist durch Standardvertragsklauseln und das Swiss-U.S. Data Privacy Framework abgesichert."
+          ]
+        },
+        {
+          "h": "Cookies",
+          "p": [
+            "Der Shop setzt nur technisch nötige Cookies: für Warenkorb und Anmeldung, die gewählte Sprache und den Bestellabschluss. Sie lassen sich im Browser löschen; ohne sie funktionieren Warenkorb und Konto nicht."
+          ]
+        },
+        {
+          "h": "Weitergabe und Speicherort",
+          "p": [
+            "Unsere Server stehen in der Schweiz. Für den Versand der E-Mails setzen wir einen E-Mail-Dienstleister ein. Dienstleister erhalten nur die Daten, die sie für ihren Auftrag brauchen, und sind vertraglich zum Datenschutz verpflichtet."
+          ]
+        },
+        {
+          "h": "Aufbewahrung",
+          "p": [
+            "Bestell- und Buchhaltungsdaten bewahren wir 10 Jahre auf, wie es das Obligationenrecht verlangt. Ein Kundenkonto können Sie jederzeit löschen lassen; Bestelldaten mit Aufbewahrungspflicht bleiben dabei bis zum Ablauf der Frist gespeichert."
+          ]
+        },
+        {
+          "h": "Ihre Rechte",
+          "p": [
+            "Sie können Auskunft über Ihre Daten verlangen, sie berichtigen oder löschen lassen und der Bearbeitung widersprechen. Schreiben Sie an {email}. Sie können sich zudem beim Eidgenössischen Datenschutz- und Öffentlichkeitsbeauftragten (EDÖB) beschweren."
+          ]
+        },
+        {
+          "h": "Änderungen",
+          "p": [
+            "Wir passen diese Erklärung an, wenn sich der Shop oder das Recht ändert. Es gilt die hier veröffentlichte Fassung."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "title": "Allgemeine Geschäftsbedingungen",
+      "updated": "Stand: Dezember 2026",
+      "sections": [
+        {
+          "h": "Geltungsbereich",
+          "p": [
+            "Diese Bedingungen gelten für Bestellungen im Online-Shop von {operator}, Uraniastrasse 35, 8001 Zürich. Der Shop richtet sich an Kundinnen und Kunden in der Schweiz."
+          ]
+        },
+        {
+          "h": "Vertragsschluss",
+          "p": [
+            "Mit dem Absenden der Bestellung geben Sie ein verbindliches Angebot ab. Der Vertrag kommt mit unserer Bestellbestätigung per E-Mail zustande. Ist ein Artikel wider Erwarten nicht verfügbar, informieren wir Sie und erstatten bereits bezahlte Beträge zurück."
+          ]
+        },
+        {
+          "h": "Preise und Zahlung",
+          "p": [
+            "Alle Preise sind in Schweizer Franken und enthalten die Mehrwertsteuer. Bezahlt wird online bei der Bestellung, mit den im Bestellprozess angebotenen Zahlungsarten (z. B. Karte oder TWINT über Stripe)."
+          ]
+        },
+        {
+          "h": "Abholung (Click & Collect)",
+          "p": [
+            "Wir versenden keine Ware. Sobald Ihre Bestellung bereitliegt, erhalten Sie eine E-Mail und können sie während der Öffnungszeiten im Laden abholen; bitte bringen Sie die Bestellnummer mit. Wir legen die Bestellung 7 Tage zurück. Holen Sie sie nicht ab, stornieren wir sie und erstatten den Betrag zurück."
+          ]
+        },
+        {
+          "h": "Umtausch und Rückgabe",
+          "p": [
+            "Ein gesetzliches Widerrufsrecht besteht in der Schweiz nicht. Umtausch oder Rückgabe unbenutzter Ware ist im Laden nach Absprache möglich."
+          ]
+        },
+        {
+          "h": "Gewährleistung",
+          "p": [
+            "Für Mängel gilt die gesetzliche Gewährleistung von zwei Jahren. Melden Sie einen Mangel bitte sofort nach Entdeckung; wir reparieren, ersetzen oder erstatten den Kaufpreis."
+          ]
+        },
+        {
+          "h": "Haftung",
+          "p": [
+            "Wir haften für Schäden nur bei Vorsatz oder grober Fahrlässigkeit, soweit das Gesetz dies zulässt. Die Haftung für Personenschäden und nach Produktehaftpflichtgesetz bleibt unberührt."
+          ]
+        },
+        {
+          "h": "Datenschutz",
+          "p": ["Wie wir Ihre Daten bearbeiten, steht in unserer Datenschutzerklärung."]
+        },
+        {
+          "h": "Recht und Gerichtsstand",
+          "p": [
+            "Es gilt Schweizer Recht unter Ausschluss des Wiener Kaufrechts. Gerichtsstand ist Zürich; für Konsumentinnen und Konsumenten gilt zusätzlich der Gerichtsstand an ihrem Wohnsitz."
+          ]
+        }
+      ]
+    }
+  }
+}

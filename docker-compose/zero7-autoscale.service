@@ -1,0 +1,45 @@
+# Autoscaler of the compose stack (zero7ctl compose autoscale).
+#
+# Install on the host, with the repository checked out under /opt/zero-7:
+#   sudo install -m 0644 docker-compose/zero7-autoscale.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zero7-autoscale
+# Logs: journalctl -u zero7-autoscale
+#
+# The user needs access to the Docker socket (group docker), which is root-equivalent:
+# use the same dedicated deploy user that runs `zero7ctl deploy compose`.
+[Unit]
+Description=zero-7 compose autoscaler
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+User=zero7
+Group=docker
+ExecStart=/usr/local/bin/zero7ctl --root /opt/zero-7 compose autoscale
+# The home directory is hidden (ProtectHome); the docker CLI keeps its config here.
+RuntimeDirectory=zero7-autoscale
+Environment=DOCKER_CONFIG=%t/zero7-autoscale
+Restart=always
+RestartSec=10
+TimeoutStopSec=330
+# Hardening: the autoscaler only talks to the Docker socket and takes a lock file in
+# docker-compose/.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/zero-7/docker-compose
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

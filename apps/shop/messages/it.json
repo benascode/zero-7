@@ -1,0 +1,337 @@
+{
+  "meta": {
+    "title": "zero-7 – Negozio specializzato per bambini a Zurigo",
+    "description": "Abbigliamento, scarpe, giocattoli, passeggini e seggiolini auto per neonati e bambini. Ordina online, ritira nel negozio di Zurigo."
+  },
+  "nav": {
+    "skip": "Vai al contenuto",
+    "new": "Novità",
+    "baby": "Neonato",
+    "kids": "Bambini",
+    "shoes": "Scarpe",
+    "toys": "Giocattoli",
+    "strollers": "Passeggini & seggiolini auto",
+    "search": "Cerca",
+    "account": "Account",
+    "cart": "Carrello"
+  },
+  "home": {
+    "eyebrow": "Negozio specializzato per bambini a Zurigo",
+    "title": "Tutto per i primi anni. Selezionato, consigliato, pronto da ritirare.",
+    "lead": "Sfoglia e prenota online, ritira nel negozio in Uraniastrasse – spesso lo stesso giorno.",
+    "ctaShop": "Scopri l’assortimento",
+    "ctaPickup": "Come funziona Click & Collect",
+    "byAge": "Acquista per età",
+    "ages": {
+      "a0": "0–12 mesi",
+      "a1": "1–3 anni",
+      "a4": "4–7 anni",
+      "a8": "8–12 anni",
+      "a12": "Dai 12 anni"
+    },
+    "pickupTitle": "Click & Collect",
+    "pickupSteps": {
+      "s1": "Ordina e paga online, oppure prenota",
+      "s2": "Attendi l’e-mail «pronto per il ritiro»",
+      "s3": "Mostra il codice QR in negozio – fatto"
+    },
+    "adviceTitle": "Consulenza per passeggini e seggiolini auto",
+    "adviceText": "Ci prendiamo il tempo necessario. Prova i modelli in negozio, ti mostriamo il montaggio in auto."
+  },
+  "store": {
+    "title": "Vieni a trovarci",
+    "address": "Uraniastrasse 35, 8001 Zurigo",
+    "hours": "Orari di apertura",
+    "closed": "chiuso",
+    "days": {
+      "mon": "Lunedì",
+      "tue": "Martedì",
+      "wed": "Mercoledì",
+      "thu": "Giovedì",
+      "fri": "Venerdì",
+      "sat": "Sabato",
+      "sun": "Domenica"
+    }
+  },
+  "footer": {
+    "jobs": "Lavora con noi",
+    "contact": "Contatto",
+    "imprint": "Note legali",
+    "privacy": "Protezione dei dati",
+    "terms": "CG",
+    "language": "Lingua"
+  },
+  "catalog": {
+    "empty": "Al momento non ci sono articoli.",
+    "from": "da",
+    "soldOut": "Esaurito online",
+    "all": "Assortimento",
+    "filterAge": "Filtra per età",
+    "allAges": "Tutte le età",
+    "count": "{count, plural, one {# articolo} other {# articoli}}",
+    "pages": "Pagine"
+  },
+  "search": {
+    "title": "Cerca",
+    "label": "Termine di ricerca",
+    "placeholder": "Marca, articolo, taglia …",
+    "submit": "Cerca",
+    "results": "{count, plural, =0 {Nessun risultato per «{term}»} one {# risultato per «{term}»} other {# risultati per «{term}»}}"
+  },
+  "product": {
+    "variant": "Taglia / colore",
+    "stock": {
+      "in": "Disponibile online – da ritirare in negozio",
+      "low": "Solo pochi pezzi disponibili",
+      "out": "Esaurito online – chiedete in negozio"
+    },
+    "quantity": "Quantità",
+    "add": "Aggiungi al carrello",
+    "added": "Aggiunto al carrello.",
+    "toCart": "Vai al carrello",
+    "back": "Assortimento",
+    "pickupHint": "Click & collect: pagate online e ritirate in negozio in Uraniastrasse 35."
+  },
+  "cart": {
+    "title": "Carrello",
+    "empty": "Il carrello è vuoto.",
+    "continue": "Continua gli acquisti",
+    "checkout": "Alla cassa",
+    "pickupNote": "Ritiro nel negozio di Zurigo, senza spese di spedizione.",
+    "less": "uno in meno",
+    "more": "uno in più",
+    "remove": "Rimuovi",
+    "subtotal": "Subtotale",
+    "total": "Totale",
+    "vat": "IVA {rate} % inclusa"
+  },
+  "checkout": {
+    "title": "Cassa",
+    "empty": "Il carrello è vuoto.",
+    "toShop": "Vai all’assortimento",
+    "contact": "Contatto",
+    "firstName": "Nome",
+    "lastName": "Cognome",
+    "email": "E-mail",
+    "phone": "Telefono (facoltativo)",
+    "pickup": "Ritiro",
+    "toPayment": "Procedi al pagamento",
+    "change": "Modifica",
+    "payment": "Pagamento",
+    "noPayment": "Il pagamento online non è ancora attivo. Ordinate in negozio.",
+    "testMode": "Modalità test: non viene addebitato denaro reale (carta test 4242 4242 4242 4242).",
+    "demoNote": "Negozio demo: l’ordine viene concluso senza pagamento reale.",
+    "payDemo": "Concludi ordine demo",
+    "paying": "Pagamento in corso …",
+    "payNow": "Paga ora",
+    "finishing": "Conclusione del pagamento …",
+    "backToPayment": "Torna al pagamento"
+  },
+  "order": {
+    "title": "Grazie per il vostro ordine",
+    "thanks": "Grazie, {name}!",
+    "number": "Numero d’ordine",
+    "mail": "La conferma viene inviata a {email}.",
+    "pickup": "Vi scriveremo appena l’ordine sarà pronto in negozio, Uraniastrasse 35. Portate con voi il numero d’ordine."
+  },
+  "account": {
+    "title": "Account",
+    "signIn": "Accedi",
+    "email": "E-mail",
+    "password": "Password",
+    "signUp": "Crea account",
+    "firstName": "Nome",
+    "lastName": "Cognome",
+    "newPassword": "Nuova password (almeno 10 caratteri)",
+    "checkMail": "Quasi fatto: confermate l’indirizzo e-mail con il link che vi abbiamo inviato.",
+    "forgot": "Password dimenticata?",
+    "resetSent": "Se esiste un account con questo indirizzo, abbiamo inviato un link.",
+    "sendReset": "Invia link",
+    "savePassword": "Salva password",
+    "working": "Un momento …",
+    "verified": "Il vostro indirizzo e-mail è confermato.",
+    "emailChanged": "Il nuovo indirizzo e-mail è confermato.",
+    "hello": "Ciao {name}",
+    "orders": "Ordini",
+    "noOrders": "Ancora nessun ordine.",
+    "signOut": "Esci",
+    "resetTitle": "Nuova password"
+  },
+  "pickup": {
+    "lead": "Scegliete e pagate online, ritirate in negozio – senza spese di spedizione.",
+    "hold": "Teniamo l’ordine pronto per il ritiro per 7 giorni."
+  },
+  "errors": {
+    "generic": "Qualcosa non ha funzionato. Riprovate.",
+    "network": "Il negozio non è raggiungibile. Riprovate più tardi.",
+    "shipping": "Scegliete il ritiro.",
+    "empty": "Il carrello è vuoto.",
+    "contact": "Inserite nome e un indirizzo e-mail valido.",
+    "insufficient_stock_error": "Quantità non disponibile.",
+    "negative_quantity_error": "Quantità non valida.",
+    "order_limit_error": "Quantità troppo elevata.",
+    "invalid_credentials_error": "E-mail o password errati.",
+    "not_verified_error": "Confermate prima il vostro indirizzo e-mail.",
+    "password_validation_error": "La password deve avere almeno 10 caratteri.",
+    "password_reset_token_invalid_error": "Il link non è valido.",
+    "password_reset_token_expired_error": "Il link è scaduto. Richiedetene uno nuovo.",
+    "verification_token_invalid_error": "Il link non è valido.",
+    "verification_token_expired_error": "Il link è scaduto.",
+    "identifier_change_token_invalid_error": "Il link non è valido.",
+    "identifier_change_token_expired_error": "Il link è scaduto.",
+    "email_address_conflict_error": "Questo indirizzo e-mail è già in uso.",
+    "payment_processing": "Il pagamento è ancora in elaborazione. Non pagate una seconda volta: la conferma arriva per e-mail appena è concluso.",
+    "payment_declined_error": "Il pagamento non è andato a buon fine. Riprovate o scegliete un altro metodo.",
+    "payment_failed_error": "Il pagamento non è riuscito.",
+    "order_state_transition_error": "L’ordine è incompleto. Verificate i dati."
+  },
+  "legal": {
+    "imprint": {
+      "title": "Impressum",
+      "operator": "Gestore",
+      "uid": "IDI",
+      "representative": "Responsabile dei contenuti",
+      "contact": "Contatto",
+      "email": "E-mail",
+      "phone": "Telefono",
+      "liabilityTitle": "Responsabilità e diritti d’autore",
+      "liability": "Verifichiamo con cura i contenuti di questo sito, senza garantirne completezza e attualità. I gestori dei siti collegati sono gli unici responsabili dei loro contenuti.",
+      "copyright": "Testi, immagini e grafica di questo sito sono protetti dal diritto d’autore. Le immagini dei prodotti e i marchi appartengono ai rispettivi produttori."
+    },
+    "contact": {
+      "title": "Contatto",
+      "lead": "Saremo lieti di consigliarvi di persona in negozio – oppure scriveteci.",
+      "visit": "Negozio",
+      "reach": "E-mail e telefono",
+      "orders": "I vostri ordini online si trovano nel vostro",
+      "account": "account cliente."
+    },
+    "jobs": {
+      "title": "Lavora con noi",
+      "lead": "Amate i vestiti per bambini, i giocattoli e la buona consulenza? Forse fate al caso del nostro piccolo team.",
+      "none": "Al momento non abbiamo posti vacanti, ma leggiamo volentieri le candidature spontanee.",
+      "apply": "Candidature a:"
+    },
+    "privacy": {
+      "title": "Informativa sulla privacy",
+      "updated": "Aggiornamento: dicembre 2026",
+      "sections": [
+        {
+          "h": "Titolare del trattamento",
+          "p": [
+            "{operator}, Uraniastrasse 35, 8001 Zurigo, {email}, è responsabile del trattamento dei vostri dati personali. Rispettiamo la legge federale sulla protezione dei dati (LPD)."
+          ]
+        },
+        {
+          "h": "Dati trattati",
+          "p": [
+            "Per un ordine: nome, indirizzo e-mail, eventualmente numero di telefono, articoli ordinati e stato del pagamento. Con un account cliente anche i dati di accesso (la password solo come hash) e gli ordini precedenti.",
+            "Durante la visita del sito i nostri server trattano dati tecnicamente necessari (indirizzo IP, ora, pagina richiesta) per il funzionamento e la sicurezza; questi log vengono cancellati dopo poco tempo."
+          ]
+        },
+        {
+          "h": "Finalità",
+          "p": [
+            "Usiamo i dati per evadere l’ordine, informarvi sul ritiro, gestire il vostro account e adempiere agli obblighi di legge. Non vendiamo dati e non usiamo tracker pubblicitari o di analisi."
+          ]
+        },
+        {
+          "h": "Pagamento",
+          "p": [
+            "I pagamenti online sono gestiti da Stripe (Stripe Payments Europe Ltd., Irlanda). I dati della carta e di TWINT vengono inseriti direttamente presso Stripe e non raggiungono i nostri sistemi. Stripe usa propri cookie antifrode e può trasferire dati negli Stati Uniti, con clausole contrattuali standard e lo Swiss-U.S. Data Privacy Framework."
+          ]
+        },
+        {
+          "h": "Cookie",
+          "p": [
+            "Il negozio usa solo cookie tecnicamente necessari: carrello e accesso, lingua scelta e conclusione dell’ordine. Potete cancellarli nel browser; senza di essi carrello e account non funzionano."
+          ]
+        },
+        {
+          "h": "Destinatari e luogo",
+          "p": [
+            "I nostri server si trovano in Svizzera. Per l’invio delle e-mail ci avvaliamo di un fornitore di servizi. I fornitori ricevono solo i dati necessari al loro incarico e sono vincolati contrattualmente alla protezione dei dati."
+          ]
+        },
+        {
+          "h": "Conservazione",
+          "p": [
+            "Conserviamo i dati degli ordini e contabili per 10 anni, come previsto dal Codice delle obbligazioni. Potete far cancellare il vostro account in ogni momento; i dati soggetti all’obbligo di conservazione restano memorizzati fino alla scadenza."
+          ]
+        },
+        {
+          "h": "I vostri diritti",
+          "p": [
+            "Potete chiedere l’accesso ai vostri dati, la loro rettifica o cancellazione e opporvi al trattamento. Scrivete a {email}. Potete inoltre presentare reclamo all’Incaricato federale della protezione dei dati e della trasparenza (IFPDT)."
+          ]
+        },
+        {
+          "h": "Modifiche",
+          "p": [
+            "Aggiorniamo questa informativa quando cambiano il negozio o la legge. Fa fede la versione pubblicata qui."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "title": "Condizioni generali",
+      "updated": "Aggiornamento: dicembre 2026",
+      "sections": [
+        {
+          "h": "Campo di applicazione",
+          "p": [
+            "Queste condizioni valgono per gli ordini nel negozio online di {operator}, Uraniastrasse 35, 8001 Zurigo. Il negozio si rivolge alla clientela in Svizzera."
+          ]
+        },
+        {
+          "h": "Conclusione del contratto",
+          "p": [
+            "Inviando l’ordine fate un’offerta vincolante. Il contratto è concluso con la nostra conferma d’ordine via e-mail. Se un articolo non fosse disponibile, vi informiamo e rimborsiamo gli importi già pagati."
+          ]
+        },
+        {
+          "h": "Prezzi e pagamento",
+          "p": [
+            "Tutti i prezzi sono in franchi svizzeri, IVA inclusa. Il pagamento avviene online al momento dell’ordine, con i metodi proposti (ad es. carta o TWINT tramite Stripe)."
+          ]
+        },
+        {
+          "h": "Ritiro (click & collect)",
+          "p": [
+            "Non spediamo merce. Appena l’ordine è pronto ricevete un’e-mail e potete ritirarlo in negozio durante gli orari di apertura; portate con voi il numero d’ordine. Teniamo l’ordine per 7 giorni. Se non viene ritirato, lo annulliamo e rimborsiamo l’importo."
+          ]
+        },
+        {
+          "h": "Cambio e reso",
+          "p": [
+            "Il diritto svizzero non prevede un diritto di recesso legale. Il cambio o il reso di merce non usata è possibile in negozio previo accordo."
+          ]
+        },
+        {
+          "h": "Garanzia",
+          "p": [
+            "Per i difetti vale la garanzia legale di due anni. Segnalate un difetto appena lo scoprite; ripariamo, sostituiamo o rimborsiamo il prezzo."
+          ]
+        },
+        {
+          "h": "Responsabilità",
+          "p": [
+            "Rispondiamo dei danni solo in caso di dolo o colpa grave, nella misura consentita dalla legge. Resta salva la responsabilità per danni alle persone e secondo la legge sulla responsabilità per danno da prodotti."
+          ]
+        },
+        {
+          "h": "Protezione dei dati",
+          "p": [
+            "Il trattamento dei vostri dati è descritto nella nostra informativa sulla privacy."
+          ]
+        },
+        {
+          "h": "Diritto applicabile e foro",
+          "p": [
+            "Si applica il diritto svizzero, esclusa la Convenzione di Vienna. Il foro è Zurigo; i consumatori possono agire anche presso il loro domicilio."
+          ]
+        }
+      ]
+    }
+  }
+}

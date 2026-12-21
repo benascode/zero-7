@@ -1,0 +1,61 @@
+# Private CA for the event bus (10 years), and the NATS server certificate (90 days,
+# renewed 30 days ahead). The Secret zero7-nats-tls has the keys tls.crt, tls.key and
+# ca.crt, as the one zero7ctl deploy writes.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zero7-nats-selfsigned
+  namespace: zero7
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zero7-nats-ca
+  namespace: zero7
+spec:
+  isCA: true
+  commonName: zero7 NATS CA
+  secretName: zero7-nats-ca
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: zero7-nats-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zero7-nats-ca
+  namespace: zero7
+spec:
+  ca:
+    secretName: zero7-nats-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zero7-nats
+  namespace: zero7
+spec:
+  secretName: zero7-nats-tls
+  commonName: zero7-nats
+  dnsNames:
+    - zero7-nats
+    - zero7-nats.zero7.svc
+    - zero7-nats.zero7.svc.cluster.local
+  duration: 2160h
+  renewBefore: 720h
+  usages: [server auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: zero7-nats-ca
+    kind: Issuer

@@ -1,0 +1,100 @@
+# Zero trust in the cluster: incoming traffic is denied by default, only explicitly
+# allowed paths are open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: zero7
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Envoy proxies of the Gateway zero7 (Envoy Gateway, namespace envoy-gateway-system) -> shop,
+# API, till and the staff services, only on their http port
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-ingress
+  namespace: zero7
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [zero7-shop, zero7-api, zero7-pos-app, zero7-inventory, zero7-pos]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: zero7
+              gateway.envoyproxy.io/owning-gateway-namespace: zero7
+      ports:
+        - port: http
+---
+# Envoy proxies -> cert-manager's HTTP-01 solver pods (temporary, while a certificate is
+# issued or renewed through the Gateway).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-solver
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: 'true'
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: zero7
+              gateway.envoyproxy.io/owning-gateway-namespace: zero7
+      ports:
+        - port: 8089
+---
+# Shop (server rendering), inventory and pos (staff session check, prices) -> API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-shop-to-api
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [zero7-shop, zero7-inventory, zero7-pos]
+      ports:
+        - port: 3000
+---
+# Services -> event bus (ADR-0008)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-nats
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-nats
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              zero7.ch/event-bus: client
+      ports:
+        - port: 4222

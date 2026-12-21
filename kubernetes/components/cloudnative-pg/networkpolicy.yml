@@ -1,0 +1,39 @@
+# The database is reachable only by the services, their migration jobs, the db-setup job
+# and the CloudNativePG operator
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-db
+  namespace: zero7
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: zero7-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - zero7-api
+                  - zero7-worker
+                  - zero7-migrate
+                  - zero7-inventory
+                  - zero7-inventory-migrate
+                  - zero7-notification
+                  - zero7-notification-migrate
+                  - zero7-pos
+                  - zero7-pos-migrate
+                  - zero7-db-setup
+      ports:
+        - port: 5432
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: zero7-db
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system

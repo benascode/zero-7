@@ -1,0 +1,86 @@
+# Creates the database and login of every service (setup.sql) before the migrations run.
+# Runs with the administrative login of the database (secret zero7-db-admin, created by
+# tofu on managed PostgreSQL); no app uses that login. The cloudnative-pg component
+# switches it to the CloudNativePG superuser and skips commerce (CloudNativePG creates
+# its database and login itself).
+# - zero7ctl: waits for this job, then starts the migration jobs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zero7-db-setup
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-db-setup
+    app.kubernetes.io/component: db-setup
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zero7-db-setup
+        app.kubernetes.io/component: db-setup
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        # psql needs no files of its own: any unprivileged UID works.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup
+          image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+          # One psql run per service (setup.sql is idempotent); passwords only via env (never argv).
+          command: ['sh', '-ec']
+          args:
+            - |
+              if [ -n "$COMMERCE_DB_PASSWORD" ]; then
+                SERVICE_PASSWORD="$COMMERCE_DB_PASSWORD" psql --no-psqlrc -v service=zero7 -f /setup/setup.sql
+              fi
+              SERVICE_PASSWORD="$INVENTORY_DB_PASSWORD" psql --no-psqlrc -v service=inventory -f /setup/setup.sql
+              SERVICE_PASSWORD="$NOTIFICATION_DB_PASSWORD" psql --no-psqlrc -v service=notification -f /setup/setup.sql
+              SERVICE_PASSWORD="$POS_DB_PASSWORD" psql --no-psqlrc -v service=pos -f /setup/setup.sql
+          # Order matters: the cloudnative-pg component replaces env 0 to 2.
+          env:
+            - name: PGUSER
+              value: zero7admin
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-db-admin, key: DB_ADMIN_PASSWORD } }
+            - name: COMMERCE_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-api-secrets, key: DB_PASSWORD } }
+            - name: PGHOST
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_HOST } }
+            - name: PGPORT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_PORT } }
+            # The maintenance database: the service databases do not exist yet on a new server.
+            - name: PGDATABASE
+              value: postgres
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_SSL_ROOT_CERT } }
+            - name: INVENTORY_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-inventory-secrets, key: DB_PASSWORD } }
+            - name: NOTIFICATION_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-notification-secrets, key: DB_PASSWORD } }
+            - name: POS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: DB_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+              readOnly: true
+      volumes:
+        - name: setup
+          configMap: { name: zero7-db-setup }

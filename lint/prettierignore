@@ -1,0 +1,7 @@
+# Generated files (in addition to .gitignore)
+pnpm-lock.yaml
+apps/api/src/migrations/
+apps/api/src/gql/
+**/next-env.d.ts
+# Prettier cannot parse MJML/Handlebars templates
+*.hbs

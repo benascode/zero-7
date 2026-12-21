@@ -1,0 +1,261 @@
+/** Pos service against a real PostgreSQL; runs when ZERO7_IT_DATABASE_URL is set (CI). */
+import { randomUUID } from 'node:crypto';
+import type { Envelope } from '@zero7/contracts';
+import { migrate, pgDb } from '@zero7/service-kit';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Catalog } from './catalog.js';
+import type { Env } from './env.js';
+import { migrations } from './migrations.js';
+import { PosService } from './pos.service.js';
+
+const url = process.env.ZERO7_IT_DATABASE_URL;
+const schema = `pos_it_${process.pid}`;
+
+/** Prices as the commerce core would return them. */
+const catalog: Catalog = {
+  variants: (ids) =>
+    Promise.resolve(
+      new Map(
+        [
+          { variantId: '12', sku: 'B-100', name: 'Body', unitPriceRappen: 2497, vatRateBp: 810 },
+          { variantId: '30', sku: 'BK-1', name: 'Buch', unitPriceRappen: 1990, vatRateBp: 260 },
+        ]
+          .filter((v) => ids.includes(v.variantId))
+          .map((v) => [v.variantId, v]),
+      ),
+    ),
+};
+
+describe.skipIf(!url)('pos service (PostgreSQL)', () => {
+  const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+  const db = pgDb(pool);
+  const pos = new PosService(db, { DB_SCHEMA: schema } as Env, catalog);
+  const creds = { cookie: 'session=x' };
+  let central = '';
+  let mobile = '';
+
+  beforeAll(async () => {
+    expect(await migrate(db, migrations(schema), schema)).toEqual([
+      '0001-pos',
+      '0002-device-binding',
+    ]);
+    central = (
+      await pos.createRegister({ name: 'Zentrale Kasse', cashDrawer: true, location: 'shop' })
+    ).id;
+    mobile = (await pos.createRegister({ name: 'iPhone 1', cashDrawer: false, location: 'shop' }))
+      .id;
+    await expect(
+      pos.createRegister({ name: 'Zweite Kasse', cashDrawer: true, location: 'shop' }),
+    ).rejects.toThrow('already a central register');
+  });
+
+  afterAll(async () => {
+    await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
+    await pool.end();
+  });
+
+  it('sells at the central register with cash rounding, once per receipt id', async () => {
+    const { id: sessionId } = await pos.openSession(central, 20000, 'user-1', central);
+    await expect(pos.openSession(central, 0, 'user-1', central)).rejects.toThrow('open session');
+
+    const id = randomUUID();
+    const input = {
+      id,
+      sessionId,
+      payment: 'cash' as const,
+      expectedTotalRappen: 6984,
+      lines: [
+        { variantId: '12', quantity: 1 },
+        { variantId: '30', quantity: 1 },
+        { variantId: '12', quantity: 1 },
+      ],
+    };
+    const receipt = await pos.createReceipt(input, 'user-1', creds, central);
+    expect(receipt).toMatchObject({
+      totalRappen: 6984,
+      payableRappen: 6985,
+      roundingRappen: 1,
+      lines: [
+        { variantId: '12', quantity: 2, unitPriceRappen: 2497 },
+        { variantId: '30', quantity: 1 },
+      ],
+    });
+    expect(receipt.number).toMatch(/^\d{4}-000001$/);
+    // A retry (e.g. after a timeout) returns the same receipt; nothing is sold twice.
+    expect(await pos.createReceipt(input, 'user-1', creds, central)).toEqual(receipt);
+    // Reusing the id for a different sale is refused instead of silently returning the first.
+    await expect(
+      pos.createReceipt(
+        { ...input, lines: [{ variantId: '12', quantity: 2 }] },
+        'user-1',
+        creds,
+        central,
+      ),
+    ).rejects.toThrow('receipt id already used');
+    await expect(
+      pos.createReceipt({ ...input, payment: 'card' }, 'user-1', creds, central),
+    ).rejects.toThrow('receipt id already used');
+    await expect(
+      pos.createReceipt({ ...input, expectedTotalRappen: 599 }, 'user-1', creds, central),
+    ).rejects.toThrow('receipt id already used');
+    // A price change between scanning and paying fails the sale.
+    await expect(
+      pos.createReceipt(
+        { ...input, id: randomUUID(), expectedTotalRappen: 6900 },
+        'user-1',
+        creds,
+        central,
+      ),
+    ).rejects.toThrow('prices have changed');
+    const second = await pos.createReceipt(
+      {
+        ...input,
+        id: randomUUID(),
+        payment: 'card',
+        expectedTotalRappen: 1990,
+        lines: [{ variantId: '30', quantity: 1 }],
+      },
+      'user-1',
+      creds,
+      central,
+    );
+    expect(second.number).toMatch(/-000002$/);
+
+    const events = (
+      await pool.query<{ payload: Envelope<'pos.receipt.completed'> }>(
+        `SELECT "payload" FROM "outbox_event" ORDER BY "seq"`,
+      )
+    ).rows.map((r) => r.payload);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      type: 'pos.receipt.completed',
+      source: 'pos',
+      data: { receiptNumber: receipt.number, location: 'shop', totalRappen: 6985, payment: 'cash' },
+    });
+
+    expect(await pos.currentSession(central)).toMatchObject({ id: sessionId });
+    const report = await pos.closeSession(sessionId, 27000, 'user-2', central);
+    expect(await pos.currentSession(central)).toBeNull();
+    expect(report).toMatchObject({
+      receipts: 2,
+      byPayment: { cash: 6985, card: 1990, twint: 0 },
+      openingFloatRappen: 20000,
+      expectedCashRappen: 26985,
+      countedCashRappen: 27000,
+      differenceRappen: 15,
+    });
+    expect(report.vat).toEqual([
+      { rateBp: 810, grossRappen: 4994, vatRappen: 374 },
+      { rateBp: 260, grossRappen: 3980, vatRappen: 100 },
+    ]);
+    await expect(
+      pos.createReceipt({ ...input, id: randomUUID() }, 'user-1', creds, central),
+    ).rejects.toThrow('session is closed');
+  });
+
+  it('refuses cash at a mobile register and unknown variants', async () => {
+    const { id: sessionId } = await pos.openSession(mobile, 0, 'user-1', mobile);
+    const base = {
+      sessionId,
+      expectedTotalRappen: 2497,
+      lines: [{ variantId: '12', quantity: 1 }],
+    };
+    await expect(
+      pos.createReceipt({ ...base, id: randomUUID(), payment: 'cash' }, 'user-1', creds, mobile),
+    ).rejects.toThrow('central register');
+    await expect(
+      pos.createReceipt(
+        { ...base, id: randomUUID(), payment: 'twint', lines: [{ variantId: '99', quantity: 1 }] },
+        'user-1',
+        creds,
+        mobile,
+      ),
+    ).rejects.toThrow('unknown variant');
+    await expect(
+      pos.createReceipt(
+        {
+          ...base,
+          id: randomUUID(),
+          payment: 'card',
+          lines: [{ variantId: '12', quantity: 1001 }],
+        },
+        'user-1',
+        creds,
+        mobile,
+      ),
+    ).rejects.toThrow('quantity too high');
+    await expect(pos.openSession(mobile, 100, 'user-1', mobile)).rejects.toThrow();
+  });
+
+  it('keeps receipts and the journal append-only, with an intact hash chain', async () => {
+    await expect(pool.query(`UPDATE "receipt" SET "total" = 0`)).rejects.toThrow('append-only');
+    await expect(pool.query(`DELETE FROM "journal_entry"`)).rejects.toThrow('append-only');
+    await expect(pool.query(`TRUNCATE "journal_entry"`)).rejects.toThrow('append-only');
+    expect(await pos.verifyJournal()).toEqual({ entries: 5, brokenAt: null });
+  });
+
+  it('serialises concurrent receipts into a gap-free sequence', async () => {
+    const { id: sessionId } = await pos.openSession(central, 0, 'user-1', central);
+    const numbers = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        pos
+          .createReceipt(
+            {
+              id: randomUUID(),
+              sessionId,
+              payment: 'card',
+              expectedTotalRappen: 1990,
+              lines: [{ variantId: '30', quantity: 1 }],
+            },
+            'user-1',
+            creds,
+            central,
+          )
+          .then((r) => Number(r.number.slice(5))),
+      ),
+    );
+    expect(numbers.sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, i) => i + 3));
+    expect((await pos.verifyJournal()).brokenAt).toBeNull();
+  });
+
+  it('pairs a device once per code and refuses registers of other devices', async () => {
+    const { code } = await pos.createPairing(mobile, 'manager');
+    expect(code).toMatch(/^[A-HJKMNP-Z2-9]{10}$/);
+    const { register, token } = await pos.pairDevice(code.toLowerCase(), 'user-1');
+    expect(register).toMatchObject({ id: mobile, paired: true });
+    expect((await pos.deviceRegister(token))?.id).toBe(mobile);
+    expect(await pos.deviceRegister('other-token')).toBeNull();
+    // Single use.
+    await expect(pos.pairDevice(code, 'user-1')).rejects.toThrow('invalid or expired');
+    // A device paired with the mobile register cannot open or use the central one.
+    await expect(pos.openSession(central, 0, 'user-1', mobile)).rejects.toThrow('not paired');
+    // The central register still has the open session of the previous test.
+    const centralSession = (await pos.currentSession(central))!.id;
+    await expect(
+      pos.createReceipt(
+        {
+          id: randomUUID(),
+          sessionId: centralSession,
+          payment: 'cash',
+          expectedTotalRappen: 1990,
+          lines: [{ variantId: '30', quantity: 1 }],
+        },
+        'user-1',
+        creds,
+        mobile,
+      ),
+    ).rejects.toThrow('not paired');
+    await expect(pos.closeSession(centralSession, 0, 'user-1', mobile)).rejects.toThrow(
+      'not paired',
+    );
+    // Pairing again replaces the old device.
+    const second = await pos.pairDevice(
+      (await pos.createPairing(mobile, 'manager')).code,
+      'user-2',
+    );
+    expect(await pos.deviceRegister(token)).toBeNull();
+    expect((await pos.deviceRegister(second.token))?.id).toBe(mobile);
+    expect((await pos.verifyJournal()).brokenAt).toBeNull();
+  });
+});

@@ -1,0 +1,120 @@
+# Notification service (ADR-0008): order confirmations and reorder notices by e-mail from
+# events, with a delivery log. Own database and login; no public API (no Service/Ingress),
+# HTTP only serves the health probes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero7-notification
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-notification
+    app.kubernetes.io/component: notification
+spec:
+  # Replica count is owned by the HorizontalPodAutoscaler (hpa.yml).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-notification
+  template:
+    metadata:
+      labels:
+        zero7.ch/event-bus: client
+        app.kubernetes.io/name: zero7-notification
+        app.kubernetes.io/component: notification
+    spec:
+      serviceAccountName: zero7-notification
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: zero7-notification
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: notification
+          image: zero7-notification
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: zero7-notification
+          env:
+            - name: DB_HOST
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_HOST } }
+            - name: DB_PORT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_PORT } }
+            - name: DB_SSL_CA_FILE
+              valueFrom:
+                { configMapKeyRef: { name: zero7-api, key: DB_SSL_CA_FILE, optional: true } }
+            - name: NATS_URL
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_URL } }
+            - name: NATS_TLS_CA_FILE
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_TLS_CA_FILE } }
+            - name: NATS_USER
+              value: notification
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-notification-secrets, key: DB_PASSWORD } }
+            - name: NATS_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-notification-secrets, key: NATS_PASSWORD } }
+            - name: SMTP_HOST
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: SMTP_HOST } }
+            - name: SMTP_PORT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: SMTP_PORT } }
+            - name: EMAIL_DISABLED
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: EMAIL_DISABLED } }
+            - name: SMTP_USER
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: SMTP_USER } }
+            - name: EMAIL_FROM
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: EMAIL_FROM } }
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-smtp, key: SMTP_PASSWORD, optional: true } }
+          resources:
+            requests:
+              cpu: 50m
+              memory: 160Mi
+            limits:
+              cpu: '1'
+              memory: 384Mi
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-ca
+              mountPath: /etc/zero7/nats-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-ca
+          secret:
+            secretName: zero7-nats-tls
+            items: [{ key: ca.crt, path: ca.crt }]

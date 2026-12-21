@@ -1,0 +1,68 @@
+# PostgreSQL in the cluster with CloudNativePG (Apache-2.0, CNCF): high availability,
+# failover, point-in-time recovery from backups in S3. For on-prem, OpenShift and clouds
+# without a managed database. Requires the CloudNativePG operator (see kubernetes/README.md).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - cluster.yml
+  - networkpolicy.yml
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: zero7-api
+    patch: |-
+      - op: replace
+        path: /data/DB_HOST
+        value: zero7-db-rw
+      - op: add
+        path: /data/DB_SSL_CA_FILE
+        value: /etc/zero7/db-ca/ca.crt
+      - op: replace
+        path: /data/DB_SSL_ROOT_CERT
+        value: /etc/zero7/db-ca/ca.crt
+  # The commerce login's password comes from the secret CloudNativePG generates.
+  - target:
+      kind: (Deployment|Job)
+      name: zero7-(api|worker|migrate)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef: { name: zero7-db-app, key: password }
+  # The db-setup job needs to create roles and databases: CloudNativePG superuser
+  # (enableSuperuserAccess), replacing env 0/1 of the job. Commerce (env 2) is skipped:
+  # CloudNativePG owns that database and login (secret zero7-db-app).
+  - target:
+      kind: Job
+      name: zero7-db-setup
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: PGUSER
+          valueFrom: { secretKeyRef: { name: zero7-db-superuser, key: username } }
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1
+        value:
+          name: PGPASSWORD
+          valueFrom: { secretKeyRef: { name: zero7-db-superuser, key: password } }
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2
+        value: { name: COMMERCE_DB_PASSWORD, value: '' }
+  # CA of the cluster for every database client (verify-full).
+  - target:
+      kind: (Deployment|Job)
+      name: zero7-(api|worker|migrate|inventory|inventory-migrate|notification|notification-migrate|pos|pos-migrate|db-setup)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: db-ca, mountPath: /etc/zero7/db-ca, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: db-ca
+          secret: { secretName: zero7-db-ca, items: [{ key: ca.crt, path: ca.crt }] }

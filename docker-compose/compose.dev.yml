@@ -1,0 +1,68 @@
+# Local development environment. Start: `pnpm infra:up`
+# Ports are bound to localhost only.
+name: zero7
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zero7
+      POSTGRES_USER: zero7
+      POSTGRES_PASSWORD: zero7-dev-only
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      # PostgreSQL 18+ images keep the data in a versioned subdirectory
+      # (/var/lib/postgresql/<major>/docker), so the volume holds the parent.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U zero7 -d zero7']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8.12.2-alpine3.23@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redisdata:/data
+
+  s3:
+    # S3-compatible object storage (SeaweedFS, Apache-2.0) - same API as AWS S3, GCS, Ceph.
+    # To try it: set ASSET_STORAGE=s3 in apps/api/.env.
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    restart: unless-stopped
+    command: ['server', '-s3', '-dir=/data', '-s3.port=8333', '-master.volumeSizeLimitMB=1024']
+    ports:
+      - '127.0.0.1:8333:8333'
+    volumes:
+      - s3data:/data
+
+  # Event bus (ADR-0008); monitoring on http://localhost:8222
+  nats:
+    image: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
+    restart: unless-stopped
+    command: ['--jetstream', '--store_dir=/data', '--http_port=8222']
+    ports:
+      - '127.0.0.1:4222:4222'
+      - '127.0.0.1:8222:8222'
+    volumes:
+      - natsdata:/data
+
+  mailpit:
+    # Catches all outgoing e-mail: http://localhost:8025
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  natsdata:

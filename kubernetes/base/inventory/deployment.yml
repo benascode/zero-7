@@ -1,0 +1,107 @@
+# Inventory service (ADR-0008): stock levels, movements, purchasing data. Own database
+# and login; talks to the commerce core only through events and the admin API (auth).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero7-inventory
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-inventory
+    app.kubernetes.io/component: inventory
+spec:
+  # Replica count is owned by the HorizontalPodAutoscaler (hpa.yml).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-inventory
+  template:
+    metadata:
+      labels:
+        zero7.ch/event-bus: client
+        app.kubernetes.io/name: zero7-inventory
+        app.kubernetes.io/component: inventory
+    spec:
+      serviceAccountName: zero7-inventory
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: zero7-inventory
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: inventory
+          image: zero7-inventory
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: zero7-inventory
+          env:
+            - name: DB_HOST
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_HOST } }
+            - name: DB_PORT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_PORT } }
+            - name: DB_SSL_CA_FILE
+              valueFrom:
+                { configMapKeyRef: { name: zero7-api, key: DB_SSL_CA_FILE, optional: true } }
+            - name: NATS_URL
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_URL } }
+            - name: NATS_TLS_CA_FILE
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_TLS_CA_FILE } }
+            - name: NATS_USER
+              value: inventory
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-inventory-secrets, key: DB_PASSWORD } }
+            - name: NATS_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-inventory-secrets, key: NATS_PASSWORD } }
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: '1'
+              memory: 384Mi
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-ca
+              mountPath: /etc/zero7/nats-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-ca
+          secret:
+            secretName: zero7-nats-tls
+            items: [{ key: ca.crt, path: ca.crt }]

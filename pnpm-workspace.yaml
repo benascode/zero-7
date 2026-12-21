@@ -1,0 +1,45 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Install scripts run only for the packages listed with true (supply-chain
+# protection); every other package with a build script must be listed with false.
+allowBuilds:
+  '@swc/core': true
+  bcrypt: true
+  esbuild: true
+  msgpackr-extract: true
+  re2: true
+  sharp: true
+  '@apollo/protobufjs': false
+  '@parcel/watcher': false
+  protobufjs: false
+
+# Install new package versions only after 3 days (protection against compromised releases).
+minimumReleaseAge: 4320
+# Exception decided by the maintainer on 2026-12-20: Vendure 3.9.0 before its 3 days had
+# passed. Their transitive dependencies still follow the rule. Remove after the next update.
+minimumReleaseAgeExclude:
+  - '@vendure/*'
+
+# Raise vulnerable transitive dependencies (mostly from Vendure 3.9) to the
+# lowest patched major. Re-check on every Vendure update whether each entry is
+# still needed (pnpm audit) and test e-mail sending in staging (nodemailer).
+overrides:
+  # One OpenTelemetry API for the whole tree: the 2.12 SDK pinned by Vendure 3.9
+  # requires < 1.10 (two copies break the types in instrumentation.ts).
+  '@opentelemetry/api': ~1.9.1
+  '@graphql-tools/utils': ^12.0.2
+  # htmlnano (mjml, e-mail plugin) wants cssnano 8; mjml still pins 7.
+  cssnano: ^8.0.10
+  css-what: ^8.1.0
+  csv-parse: ^7.0.2
+  glob: ^14.0.6
+  graphql-scalars: ^2.0.1
+  minimatch: ^11.0.8
+  nodemailer: ^10.1.4
+  re2: ^1.26.1
+  # bullmq 5 (required by Vendure 3.9) pins semver 7.8.5 exactly (GHSA-rfgr-cjwv-66j6, fixed in 7.8.6).
+  semver@7.8.5: 7.8.6
+  tar: ^8.0.2
+  ws: ^8.23.0

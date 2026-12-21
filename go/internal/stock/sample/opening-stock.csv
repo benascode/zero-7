@@ -1,0 +1,86 @@
+# Fictional opening stock for demos and test installations (zero7ctl stock import --sample).
+# Brands from the store's assortment; articles, quantities, prices and codes are invented.
+# Codes use the restricted-circulation prefix 29, apart from manufacturer codes and the
+# store's own codes (prefix 21). Prices in CHF incl. VAT, unit cost in CHF excl. VAT.
+gtin,product,category,brand,age_group,gender,season,size,color,price_chf,vat,shop,storeroom,unit_cost_chf,min_stock,supplier
+2900000000018,Wollfleece-Overall,baby,Huttelihut,a0,unisex,HW 2026,62,,119.00,8.1,4,5,49.55,2,Huttelihut
+2900000000025,Wollfleece-Overall,baby,Huttelihut,a0,unisex,HW 2026,68,,119.00,8.1,3,3,49.55,2,Huttelihut
+2900000000032,Wollfleece-Overall,baby,Huttelihut,a0,unisex,HW 2026,74,,119.00,8.1,2,1,49.55,2,Huttelihut
+2900000000049,Merino-Body Langarm,baby,Hust&Claire,a0,unisex,HW 2026,68,,39.90,8.1,1,6,15.50,3,Hust&Claire
+2900000000056,Merino-Body Langarm,baby,Hust&Claire,a0,unisex,HW 2026,74,,39.90,8.1,4,4,15.50,3,Hust&Claire
+2900000000063,Merino-Body Langarm,baby,Hust&Claire,a0,unisex,HW 2026,80,,39.90,8.1,3,2,15.50,3,Hust&Claire
+2900000000070,Body 3er-Pack,baby,Petit Bateau,a0,unisex,,62,,49.90,8.1,2,0,20.75,4,Petit Bateau
+2900000000087,Body 3er-Pack,baby,Petit Bateau,a0,unisex,,68,,49.90,8.1,1,5,20.75,4,Petit Bateau
+2900000000094,Body 3er-Pack,baby,Petit Bateau,a0,unisex,,74,,49.90,8.1,4,3,20.75,4,Petit Bateau
+2900000000100,Body 3er-Pack,baby,Petit Bateau,a0,unisex,,80,,49.90,8.1,3,1,20.75,4,Petit Bateau
+2900000000117,Strickmütze,baby,Sterntaler,a0,unisex,HW 2026,45,,24.90,8.1,0,0,10.35,2,Sterntaler
+2900000000124,Strickmütze,baby,Sterntaler,a0,unisex,HW 2026,47,,24.90,8.1,1,4,10.35,2,Sterntaler
+2900000000131,Strickmütze,baby,Sterntaler,a0,unisex,HW 2026,49,,24.90,8.1,4,2,10.35,2,Sterntaler
+2900000000148,Silikon-Lätzchen,baby,Liewood,a0,unisex,,,Sand,19.90,8.1,3,0,8.30,3,Liewood
+2900000000155,Silikon-Lätzchen,baby,Liewood,a0,unisex,,,Salbei,19.90,8.1,2,5,8.30,3,Liewood
+2900000000162,Silikon-Lätzchen,baby,Liewood,a0,unisex,,,Rosa,19.90,8.1,1,3,8.30,3,Liewood
+2900000000179,Badetier Naturkautschuk,baby,Oli&Carol,a0,unisex,,,,24.90,8.1,4,1,10.35,2,Oli&Carol
+2900000000186,Waschbarer Teppich 120x160,baby,Lorena Canals,,unisex,,,,229.00,8.1,3,6,95.35,,Lorena Canals
+2900000000193,Melamin-Teller-Set,baby,Rice,a1,unisex,,,,29.90,8.1,2,4,11.60,,Rice
+2900000000209,Winterjacke,kids,Wheat,a4,unisex,HW 2026,104,,129.90,8.1,1,2,54.05,2,Wheat
+2900000000216,Winterjacke,kids,Wheat,a4,unisex,HW 2026,110,,129.90,8.1,4,0,54.05,2,Wheat
+2900000000223,Winterjacke,kids,Wheat,a4,unisex,HW 2026,116,,129.90,8.1,0,0,54.05,2,Wheat
+2900000000230,Winterjacke,kids,Wheat,a4,unisex,HW 2026,122,,129.90,8.1,2,3,54.05,2,Wheat
+2900000000247,Skihose,kids,namuk,a4,unisex,HW 2026,110,,189.00,8.1,1,1,82.15,1,namuk
+2900000000254,Skihose,kids,namuk,a4,unisex,HW 2026,122,,189.00,8.1,4,6,82.15,1,namuk
+2900000000261,Skihose,kids,namuk,a4,unisex,HW 2026,134,,189.00,8.1,3,4,82.15,1,namuk
+2900000000278,Regenjacke,kids,Reima,a1,unisex,,92,,79.90,8.1,2,2,33.25,2,Reima
+2900000000285,Regenjacke,kids,Reima,a1,unisex,,98,,79.90,8.1,1,0,33.25,2,Reima
+2900000000292,Regenjacke,kids,Reima,a1,unisex,,104,,79.90,8.1,4,5,33.25,2,Reima
+2900000000308,Sweatshirt,kids,MOLO,a4,unisex,HW 2026,110,,59.90,8.1,3,3,24.95,,MOLO
+2900000000315,Sweatshirt,kids,MOLO,a4,unisex,HW 2026,116,,59.90,8.1,2,1,24.95,,MOLO
+2900000000322,Sweatshirt,kids,MOLO,a4,unisex,HW 2026,128,,59.90,8.1,1,6,24.95,,MOLO
+2900000000339,Festliches Kleid,kids,Mayoral,a1,girls,HW 2026,98,,69.90,8.1,0,0,29.10,,Mayoral
+2900000000346,Festliches Kleid,kids,Mayoral,a1,girls,HW 2026,104,,69.90,8.1,3,2,29.10,,Mayoral
+2900000000353,Festliches Kleid,kids,Mayoral,a1,girls,HW 2026,110,,69.90,8.1,2,0,29.10,,Mayoral
+2900000000360,Funktionsunterhemd,kids,Odlo,a8,unisex,,116,,39.90,8.1,1,5,16.60,2,Odlo
+2900000000377,Funktionsunterhemd,kids,Odlo,a8,unisex,,128,,39.90,8.1,4,3,16.60,2,Odlo
+2900000000384,Funktionsunterhemd,kids,Odlo,a8,unisex,,140,,39.90,8.1,3,1,16.60,2,Odlo
+2900000000391,Strumpfhose Baumwolle,kids,Falke,a1,girls,,92-98,,16.90,8.1,2,6,7.05,4,Falke
+2900000000407,Strumpfhose Baumwolle,kids,Falke,a1,girls,,104-110,,16.90,8.1,1,4,7.05,4,Falke
+2900000000414,Strumpfhose Baumwolle,kids,Falke,a1,girls,,116-122,,16.90,8.1,4,2,7.05,4,Falke
+2900000000421,Socken 2er-Pack,kids,Happy Socks,a4,unisex,,24-27,,19.90,8.1,3,0,8.30,,Happy Socks
+2900000000438,Socken 2er-Pack,kids,Happy Socks,a4,unisex,,28-31,,19.90,8.1,2,5,8.30,,Happy Socks
+2900000000445,Socken 2er-Pack,kids,Happy Socks,a4,unisex,,32-35,,19.90,8.1,0,0,8.30,,Happy Socks
+2900000000452,Schulthek,kids,Jeune Premier,a4,unisex,,,Marine,249.00,8.1,4,1,108.25,1,Jeune Premier
+2900000000469,Schulthek,kids,Jeune Premier,a4,unisex,,,Bordeaux,249.00,8.1,3,6,108.25,1,Jeune Premier
+2900000000476,Kinderrucksack,kids,deuter,a4,unisex,,,Petrol,59.90,8.1,2,4,26.05,,deuter
+2900000000483,Kinderrucksack,kids,deuter,a4,unisex,,,Rot,59.90,8.1,1,2,26.05,,deuter
+2900000000490,Winterstiefel,shoes,Lowa,a4,unisex,HW 2026,26,,119.00,8.1,4,0,52.85,1,Lowa
+2900000000506,Winterstiefel,shoes,Lowa,a4,unisex,HW 2026,27,,119.00,8.1,3,5,52.85,1,Lowa
+2900000000513,Winterstiefel,shoes,Lowa,a4,unisex,HW 2026,28,,119.00,8.1,2,3,52.85,1,Lowa
+2900000000520,Winterstiefel,shoes,Lowa,a4,unisex,HW 2026,29,,119.00,8.1,1,1,52.85,1,Lowa
+2900000000537,Winterstiefel,shoes,Lowa,a4,unisex,HW 2026,30,,119.00,8.1,4,6,52.85,1,Lowa
+2900000000544,Lauflernschuh,shoes,Däumling,a1,unisex,,20,,89.00,8.1,3,4,39.50,1,Däumling
+2900000000551,Lauflernschuh,shoes,Däumling,a1,unisex,,21,,89.00,8.1,0,0,39.50,1,Däumling
+2900000000568,Lauflernschuh,shoes,Däumling,a1,unisex,,22,,89.00,8.1,1,0,39.50,1,Däumling
+2900000000575,Chelsea Boots,shoes,Angulus,a4,unisex,HW 2026,28,,109.00,8.1,4,5,48.40,,Angulus
+2900000000582,Chelsea Boots,shoes,Angulus,a4,unisex,HW 2026,30,,109.00,8.1,3,3,48.40,,Angulus
+2900000000599,Chelsea Boots,shoes,Angulus,a4,unisex,HW 2026,32,,109.00,8.1,2,1,48.40,,Angulus
+2900000000605,Hüttenfinken,shoes,Nanga,a1,unisex,,22,,49.90,8.1,1,6,20.75,,Nanga
+2900000000612,Hüttenfinken,shoes,Nanga,a1,unisex,,24,,49.90,8.1,4,4,20.75,,Nanga
+2900000000629,Hüttenfinken,shoes,Nanga,a1,unisex,,26,,49.90,8.1,3,2,20.75,,Nanga
+2900000000636,Kinderwagen Kombi,strollers,Emmaljunga,a0,unisex,,,Schwarz,1290.00,8.1,1,1,716.00,,Emmaljunga
+2900000000643,Kinderwagen Kombi,strollers,Emmaljunga,a0,unisex,,,Grau,1290.00,8.1,0,0,716.00,,Emmaljunga
+2900000000650,Fusssack Winter,strollers,Odenwälder,a0,unisex,,,Anthrazit,89.90,8.1,4,3,41.60,,Odenwälder
+2900000000667,Wickeltasche,strollers,Lässig,,unisex,,,Olive,99.90,8.1,0,0,46.20,,Lässig
+2900000000674,Wickeltasche,strollers,Lässig,,unisex,,,Schwarz,99.90,8.1,2,6,46.20,,Lässig
+2900000000681,Babytrage,strollers,Manduca,a0,unisex,,,,169.00,8.1,1,4,86.00,1,Manduca
+2900000000698,Holzeisenbahn Starterset,toys,HABA,a1,unisex,,,,59.90,8.1,4,2,27.70,1,HABA
+2900000000704,Plüschhase mittel,toys,Jellycat,a0,unisex,,,,34.90,8.1,3,0,16.15,3,Jellycat
+2900000000711,Puzzle 24 Teile,toys,Djeco,a4,unisex,,,,19.90,8.1,2,5,9.20,,Djeco
+2900000000728,Holz-Spielküche,toys,Little Dutch,a1,unisex,,,,179.00,8.1,1,3,91.05,,Little Dutch
+2900000000735,Rutschtier,toys,Wheely Bug,a1,unisex,,,Biene,89.90,8.1,4,1,45.75,,Wheely Bug
+2900000000742,Rutschtier,toys,Wheely Bug,a1,unisex,,,Marienkäfer,89.90,8.1,3,6,45.75,,Wheely Bug
+2900000000759,Stapelturm,toys,Vilac,a0,unisex,,,,29.90,8.1,2,4,13.85,,Vilac
+2900000000766,Musikdose,toys,Moulin Roty,a0,unisex,,,,39.90,8.1,1,2,18.45,,Moulin Roty
+2900000000773,Laufrad,toys,Bobbin Bikes,a1,unisex,,,Rot,179.00,8.1,0,0,91.05,,Bobbin Bikes
+2900000000780,Laufrad,toys,Bobbin Bikes,a1,unisex,,,Blau,179.00,8.1,3,5,91.05,,Bobbin Bikes
+2900000000797,Trinkflasche 0.4 l,toys,Sigg,a4,unisex,,,Wal,29.90,8.1,2,3,13.85,,Sigg
+2900000000803,Trinkflasche 0.4 l,toys,Sigg,a4,unisex,,,Fuchs,29.90,8.1,1,1,13.85,,Sigg
+2900000000810,Wimmelbuch Winter,toys,Coppenrath Spiegelburg,a1,unisex,,,,19.90,2.6,4,6,11.65,2,Coppenrath Spiegelburg

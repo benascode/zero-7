@@ -1,0 +1,79 @@
+{
+  "$comment": "OpenShift Route v1 (route.openshift.io/v1), written from the OpenShift API reference. Route is a built-in OpenShift API, not a CRD, so the public CRD catalogues have no schema for it. Used by kubeconform in CI.",
+  "type": "object",
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": { "const": "route.openshift.io/v1" },
+    "kind": { "const": "Route" },
+    "metadata": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253
+        },
+        "namespace": { "type": "string" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "required": ["to"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "maxLength": 253 },
+        "subdomain": { "type": "string", "maxLength": 253 },
+        "path": { "type": "string", "pattern": "^/" },
+        "to": { "$ref": "#/definitions/targetReference" },
+        "alternateBackends": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "$ref": "#/definitions/targetReference" }
+        },
+        "port": {
+          "type": "object",
+          "required": ["targetPort"],
+          "additionalProperties": false,
+          "properties": { "targetPort": { "type": ["string", "integer"] } }
+        },
+        "tls": {
+          "type": "object",
+          "required": ["termination"],
+          "additionalProperties": false,
+          "properties": {
+            "termination": { "enum": ["edge", "reencrypt", "passthrough"] },
+            "insecureEdgeTerminationPolicy": { "enum": ["Allow", "None", "Redirect", ""] },
+            "certificate": { "type": "string" },
+            "key": { "type": "string" },
+            "caCertificate": { "type": "string" },
+            "destinationCACertificate": { "type": "string" },
+            "externalCertificate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+        "wildcardPolicy": { "enum": ["None", "Subdomain"] },
+        "httpHeaders": { "type": "object" }
+      }
+    },
+    "status": { "type": "object" }
+  },
+  "definitions": {
+    "targetReference": {
+      "type": "object",
+      "required": ["kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["Service", ""] },
+        "name": { "type": "string", "minLength": 1 },
+        "weight": { "type": "integer", "minimum": 0, "maximum": 256 }
+      }
+    }
+  }
+}

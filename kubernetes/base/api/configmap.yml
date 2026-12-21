@@ -1,0 +1,44 @@
+# Non-secret settings of the API. Overlays override the platform-specific values.
+# Secrets (DB_PASSWORD, COOKIE_SECRET, SUPERADMIN_PASSWORD, S3 keys if any) come from the
+# Secret "zero7-api-secrets" (External Secrets Operator or secretGenerator).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zero7-api
+  namespace: zero7
+data:
+  APP_ENV: prod
+  NODE_ENV: production
+  VENDURE_DISABLE_TELEMETRY: 'true'
+  RUN_MIGRATIONS_ON_START: 'false'
+  DB_HOST: CHANGE-ME
+  DB_PORT: '5432'
+  DB_NAME: zero7
+  DB_USERNAME: zero7
+  DB_SSL: 'true'
+  # Trust anchor of psql in the db-setup job: the system store, or the CA file that the
+  # cloudnative-pg / db-ca-from-store components mount.
+  DB_SSL_ROOT_CERT: system
+  SUPERADMIN_USERNAME: superadmin
+  ASSET_STORAGE: s3
+  S3_BUCKET: zero7-assets
+  S3_REGION: eu-central-2
+  PUBLIC_API_URL: https://api.example.ch
+  SHOP_URL: https://www.example.ch
+  ASSET_URL_PREFIX: https://api.example.ch/assets/
+  CORS_ORIGINS: https://www.example.ch,https://kasse.example.ch
+  # Event bus over TLS with the private CA from the secret zero7-nats-tls (zero7ctl deploy).
+  NATS_URL: tls://zero7-nats:4222
+  NATS_TLS_CA_FILE: /etc/zero7/nats-ca/ca.crt
+  # Outgoing mail (commerce: account mails; notification: order and reorder mails).
+  # Required: api and notification refuse to start without SMTP_HOST unless
+  # EMAIL_DISABLED is 'true'. Password: optional secret zero7-smtp.
+  SMTP_HOST: ''
+  EMAIL_DISABLED: 'false'
+  SMTP_PORT: '587'
+  SMTP_USER: ''
+  EMAIL_FROM: 'zero-7 <noreply@example.ch>'
+  # Demo payment without a provider (orders paid at once): demo installations only.
+  PAYMENT_DEMO: 'false'
+  # Login of api and worker; the services set their own (one login per service).
+  NATS_USER: commerce

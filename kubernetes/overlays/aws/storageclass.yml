@@ -1,0 +1,12 @@
+# EKS Auto Mode brings no default StorageClass: encrypted gp3 volumes for NATS JetStream.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: zero7-gp3
+provisioner: ebs.csi.eks.amazonaws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  encrypted: 'true'
