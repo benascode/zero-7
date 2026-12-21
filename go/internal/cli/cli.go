@@ -238,12 +238,19 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			if o.bytes < 32 || o.bytes > 1024 {
 				return fmt.Errorf("--bytes must be between 32 and 1024")
 			}
+			// nats-server parses values substituted from the environment, so a secret
+			// starting with a digit or "-" is read as a number and fails; begin with a letter.
 			b := make([]byte, o.bytes)
-			if _, err := rand.Read(b); err != nil {
-				return err
+			for {
+				if _, err := rand.Read(b); err != nil {
+					return err
+				}
+				s := base64.RawURLEncoding.EncodeToString(b)
+				if c := s[0]; c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+					_, err := fmt.Fprintln(stdout, s)
+					return err
+				}
 			}
-			_, err := fmt.Fprintln(stdout, base64.RawURLEncoding.EncodeToString(b))
-			return err
 		},
 	}
 	secretCmd.Flags().IntVar(&o.bytes, "bytes", 48, "number of random bytes")

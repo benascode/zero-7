@@ -119,6 +119,19 @@ func TestSecret(t *testing.T) {
 	}
 }
 
+// nats-server reads an environment value starting with a digit or "-" as a number.
+func TestSecretStartsWithLetter(t *testing.T) {
+	for range 200 {
+		out, _, code := run(t, "secret", "--bytes", "32")
+		if code != 0 {
+			t.Fatal(code)
+		}
+		if c := out[0]; (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
+			t.Fatalf("secret %q does not start with a letter", out[:1])
+		}
+	}
+}
+
 func TestComposeCerts(t *testing.T) {
 	root := fakeRepo(t)
 	out, errOut, code := run(t, "compose", "certs", "--root", root)
