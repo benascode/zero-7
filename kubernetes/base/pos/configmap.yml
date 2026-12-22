@@ -14,3 +14,5 @@ data:
   # Staff sessions, permissions and prices come from the commerce admin API (in-cluster).
   COMMERCE_ADMIN_API_URL: http://zero7-api/admin-api
   OTEL_SERVICE_NAME: zero7-pos
+  # Highest discount in percent a cashier may give; above it only store management.
+  POS_DISCOUNT_LIMIT_PERCENT: '10'

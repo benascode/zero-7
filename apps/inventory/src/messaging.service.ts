@@ -21,6 +21,7 @@ import {
   type CancelledLine,
   deferCancellation,
   movementsFor,
+  SALE_MAX_WAIT_MS,
   saleMissing,
 } from './event-handlers.js';
 import { InventoryService } from './inventory.service.js';
@@ -105,6 +106,25 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
             // A sale of the cancelled units is not booked yet (its event is late): try again later.
             throw new Error(`cancellation of ${orderCode} before its sale; retrying`);
           }
+          // Refunds have their own durable, so they can overtake their sale: wait for it,
+          // a refund booked first would value the units at the wrong average cost.
+          if (e.type === 'pos.receipt.refunded') {
+            const d = e.data as { originalReceiptNumber: string; lines: CancelledLine[] };
+            await tx.query(`SELECT pg_advisory_xact_lock(hashtext('receipt:' || $1))`, [
+              d.originalReceiptNumber,
+            ]);
+            if (
+              saleMissing(d, await this.inventory.soldFor(tx, d.originalReceiptNumber)) &&
+              Date.now() - Date.parse(e.occurredAt) < SALE_MAX_WAIT_MS
+            ) {
+              throw new Error(`refund of ${d.originalReceiptNumber} before its sale; retrying`);
+            }
+          }
+          if (e.type === 'pos.receipt.completed') {
+            await tx.query(`SELECT pg_advisory_xact_lock(hashtext('receipt:' || $1))`, [
+              (e.data as { receiptNumber: string }).receiptNumber,
+            ]);
+          }
           const movements = movementsFor(e, this.env.ONLINE_SALES_LOCATION, sold);
           if (movements.length > 0) await this.inventory.bookIn(tx, movements, null);
         },
@@ -125,6 +145,16 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
         stream: 'POS',
         durable: 'inventory-receipts',
         types: ['pos.receipt.completed'],
+        handle,
+        logger: { warn },
+      }),
+      // Own durable: replicas of an older release keep pulling inventory-receipts during a
+      // rolling update and would drop event types they do not know yet.
+      await consume({
+        nc: this.nc,
+        stream: 'POS',
+        durable: 'inventory-refunds',
+        types: ['pos.receipt.refunded'],
         handle,
         logger: { warn },
       }),

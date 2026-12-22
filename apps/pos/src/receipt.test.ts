@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { percentToBp, receiptTotals, ReceiptRuleError, type PricedLine } from './receipt.js';
+import {
+  percentToBp,
+  receiptTotals,
+  refundTotals,
+  ReceiptRuleError,
+  type PricedLine,
+  type RefundedSoFar,
+} from './receipt.js';
 
 const body: PricedLine = {
   variantId: '12',
@@ -58,5 +65,34 @@ describe('receiptTotals', () => {
 
   it('converts Vendure percent rates to basis points', () => {
     expect([8.1, 2.6, 3.8, 0].map(percentToBp)).toEqual([810, 260, 380, 0]);
+  });
+});
+
+describe('refundTotals', () => {
+  const central = { cashDrawer: true };
+  const odd: PricedLine = { ...body, quantity: 2, unitPriceRappen: 1993 };
+
+  it('returns a cash sale in two steps without paying out more than it took in', () => {
+    const sale = receiptTotals([odd], 'cash', central);
+    expect(sale).toMatchObject({ totalRappen: 3986, payableRappen: 3985 });
+    const unit = { ...odd, quantity: 1, netRappen: 1993 };
+    const first = refundTotals([unit], 'cash');
+    expect(first).toMatchObject({ totalRappen: -1993, payableRappen: -1995 });
+    const soFar: RefundedSoFar = {
+      totalRappen: 1993,
+      payableRappen: 1995,
+      vat: first.vat.map((v) => ({ ...v, grossRappen: -v.grossRappen, vatRappen: -v.vatRappen })),
+    };
+    const second = refundTotals([unit], 'cash', soFar);
+    expect(second.payableRappen).toBe(-1990);
+    expect(first.payableRappen + second.payableRappen).toBe(-sale.payableRappen);
+    // VAT of both counter-receipts reverses the sale exactly.
+    expect(first.vat[0]!.vatRappen + second.vat[0]!.vatRappen).toBe(-sale.vat[0]!.vatRappen);
+    expect(first.vat[0]!.grossRappen + second.vat[0]!.grossRappen).toBe(-sale.vat[0]!.grossRappen);
+  });
+
+  it('reverses the discount of the refunded units', () => {
+    const t = refundTotals([{ ...body, quantity: 1, netRappen: 2245 }], 'card');
+    expect(t).toMatchObject({ totalRappen: -2245, payableRappen: -2245, discountRappen: -250 });
   });
 });

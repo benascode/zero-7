@@ -35,6 +35,8 @@ export interface MovementRequest {
   comment?: string;
   /** A sale of an online order: counts towards the variant's onlineSold total. */
   online?: boolean;
+  /** The SKU is from an old document (a return): only for variants not known yet. */
+  historicalSku?: boolean;
 }
 
 export interface VariantState {
@@ -142,7 +144,7 @@ export function applyMovements(before: VariantState, requests: MovementRequest[]
       reference: r.reference ?? null,
       comment: r.comment?.trim() || null,
     });
-    if (r.sku) after.sku = r.sku;
+    if (r.sku && !r.historicalSku) after.sku = r.sku;
   }
   const min = before.minStock;
   const reorder = min !== null && total(before) >= min && total(after) < min;

@@ -12,6 +12,21 @@ const state = (over: Partial<VariantState> = {}): VariantState => ({
 });
 
 describe('applyMovements', () => {
+  it('keeps the current SKU when a return carries the one of an old receipt', () => {
+    const r = applyMovements(state({ sku: 'B-200' }), [
+      {
+        variantId: '12',
+        sku: 'B-100',
+        location: 'shop',
+        type: 'return',
+        quantity: 1,
+        historicalSku: true,
+      },
+    ]);
+    expect(r.after.sku).toBe('B-200');
+    expect(r.after.onHand.shop).toBe(3);
+  });
+
   it('books a receipt and updates the moving average', () => {
     const r = applyMovements(state(), [
       {

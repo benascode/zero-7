@@ -1,3 +1,4 @@
+import type { Discount } from '@zero7/shared';
 import { ApiError } from './client';
 import { msg } from '../translate';
 
@@ -5,6 +6,7 @@ import { msg } from '../translate';
 const POS_URL: string = import.meta.env.VITE_POS_API_URL ?? '/pos';
 
 export type PaymentMethod = 'cash' | 'card' | 'twint';
+const PAYMENT_METHODS: ReadonlySet<PaymentMethod> = new Set(['cash', 'card', 'twint']);
 
 export interface Register {
   id: string;
@@ -18,15 +20,62 @@ const DEVICE_MESSAGES = new Set([
   'this device is not paired with the register',
 ]);
 
+export type ReceiptKind = 'sale' | 'storno' | 'return';
+
 export interface Receipt {
   id: string;
   number: string;
   payableRappen: number;
   roundingRappen: number;
+  /** Counter-receipts: the payment method the money goes back with. */
+  payment?: PaymentMethod;
+}
+
+/** A receipt of the open session, as listed for storno. */
+export interface SessionReceipt {
+  id: string;
+  number: string;
+  kind: ReceiptKind;
+  payment: PaymentMethod;
+  totalRappen: number;
+  payableRappen: number;
+  createdAt: string;
+  stornoed: boolean;
+  returned: boolean;
+}
+
+/** A sale as the return dialog sees it: per line what is left and what went back. */
+export interface Refundable {
+  number: string;
+  payment: PaymentMethod;
+  createdAt: string;
+  lines: {
+    variantId: string;
+    name: string;
+    quantity: number;
+    netRappen: number;
+    left: number;
+    refundedRappen: number;
+  }[];
+  stornoed: boolean;
+  refunded: { totalRappen: number; payableRappen: number };
+}
+
+export interface RefundRequest {
+  id: string;
+  kind: 'storno' | 'return';
+  sessionId: string;
+  originalNumber: string;
+  lines?: { variantId: string; quantity: number }[];
+  reason: string;
+  expectedTotalRappen: number;
+  expectedPayableRappen: number;
 }
 
 export interface ClosingReport {
   receipts: number;
+  refunds?: number;
+  discountRappen?: number;
   byPayment: Record<PaymentMethod, number>;
   expectedCashRappen: number;
   countedCashRappen: number;
@@ -48,6 +97,31 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['quantity too high', msg('Menge zu gross')],
   ['receipt total too high', msg('Betrag zu gross')],
   ['pairing code invalid or expired', msg('Code ungültig oder abgelaufen – neuen Code anfordern')],
+  ['a discount needs a reason', msg('Rabatt nur mit Grund')],
+  [
+    'discount above the limit needs store management',
+    msg('Rabatt über der Grenze – nur durch die Filialleitung'),
+  ],
+  ['discount higher than the amount', msg('Rabatt höher als der Betrag')],
+  ['a refund needs a reason', msg('Rückerstattung nur mit Grund')],
+  ['receipt not found', msg('Beleg nicht gefunden')],
+  ['receipt is already cancelled', msg('Beleg ist bereits storniert')],
+  [
+    'only receipts of the open session can be cancelled',
+    msg('Nur Belege der offenen Kasse können storniert werden – sonst Retoure'),
+  ],
+  [
+    'receipt has returns; return the rest instead',
+    msg('Beleg hat bereits Retouren – den Rest als Retoure erfassen'),
+  ],
+  ['cash refunds only at the central register', msg('Bargeld zurück nur an der zentralen Kasse')],
+  ['article not on the receipt', msg('Artikel nicht auf dem Beleg')],
+  [
+    'a discounted article can only be on one line',
+    msg('Ein rabattierter Artikel darf nur auf einer Zeile stehen'),
+  ],
+  ['more than is left to return', msg('Mehr als noch zurückgegeben werden kann')],
+  ['refund amount has changed', msg('Betrag hat sich geändert – Beleg neu laden')],
   ['invalid input', msg('Ungültige Eingabe')],
   ['session not found', msg('Kassensitzung nicht gefunden – neu laden')],
   ['register not found', msg('Kasse nicht gefunden')],
@@ -75,14 +149,18 @@ export function parseServiceResponse<T>(
     throw new ApiError(msg('Nicht angemeldet oder keine Berechtigung'), 'forbidden');
   }
   // A rejection only with the service's own JSON answer: an empty or HTML answer (proxy)
-  // is ambiguous, so a sent payment stays pending.
+  // is ambiguous, so a sent payment stays pending. So is a 404 the service does not know
+  // as its own (no such route on an older replica during an update).
   if (
-    (status === 409 || status === 422 || status === 400 || status === 404) &&
+    (status === 409 ||
+      status === 422 ||
+      status === 400 ||
+      (status === 404 && typeof message === 'string' && messages.has(message))) &&
     typeof message === 'string'
   ) {
     const text =
       messages.get(message) ?? message.replace(/^unknown variant .*/, msg('Artikel unbekannt'));
-    throw new ApiError(text, 'input');
+    throw new ApiError(text, 'input', undefined, messages.has(message));
   }
   if (status < 200 || status >= 300) {
     throw new ApiError(msg('Fehler auf dem Server ({status})'), 'server', {
@@ -157,6 +235,28 @@ export const closeSession = (sessionId: string, countedCashRappen: number) =>
     body: { countedCashRappen },
   });
 
+export const fetchSessionReceipts = (sessionId: string) =>
+  call<SessionReceipt[]>(`/sessions/${encodeURIComponent(sessionId)}/receipts`);
+
+export const fetchRefundable = (number: string) =>
+  call<Refundable>(`/receipts/${encodeURIComponent(number)}/refundable`);
+
+export const fetchSettings = () => call<{ discountLimitPercent: number }>('/settings');
+
+/** Storno or return; the id is created once per attempt, a retry cannot refund twice. */
+export async function createRefund(input: RefundRequest): Promise<Receipt> {
+  const receipt = await call<unknown>('/refunds', { method: 'POST', body: input });
+  // The cashier pays out by this answer: it must name the method and pay nothing in.
+  if (
+    !isReceiptOf(receipt, input.id) ||
+    !PAYMENT_METHODS.has(receipt.payment as PaymentMethod) ||
+    receipt.payableRappen > 0
+  ) {
+    throw new ApiError(msg('Antwort des Servers unvollständig'), 'server');
+  }
+  return receipt;
+}
+
 /**
  * The id is created once per sale: a retry after a timeout cannot sell twice. An answer
  * that is not the receipt of this sale (cut off, proxy page) counts as an unknown outcome.
@@ -166,7 +266,9 @@ export async function createReceipt(input: {
   sessionId: string;
   payment: PaymentMethod;
   expectedTotalRappen: number;
-  lines: { variantId: string; quantity: number }[];
+  lines: { variantId: string; quantity: number; discount?: Discount }[];
+  discount?: Discount;
+  reason?: string;
 }): Promise<Receipt> {
   const receipt = await call<unknown>('/receipts', { method: 'POST', body: input });
   if (!isReceiptOf(receipt, input.id)) {

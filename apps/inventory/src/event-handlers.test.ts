@@ -179,6 +179,28 @@ describe('movementsFor', () => {
     });
   });
 
+  it('books the units of a storno or return back at the till location', () => {
+    const refund = createEvent('pos.receipt.refunded', 'pos', {
+      receiptNumber: 'K1-0002',
+      originalReceiptNumber: 'K1-0001',
+      kind: 'return',
+      sessionId: 's1',
+      location: 'storeroom',
+      lines: [{ ...line, quantity: 1 }],
+      totalRappen: 2490,
+      payment: 'card',
+    });
+    expect(movementsFor(refund, 'shop')).toEqual([
+      expect.objectContaining({
+        location: 'storeroom',
+        type: 'return',
+        quantity: 1,
+        reference: 'K1-0002',
+        historicalSku: true,
+      }),
+    ]);
+  });
+
   it('ignores unrelated events', () => {
     const e = createEvent('inventory.reorder.required', 'inventory', {
       sku: 'B',

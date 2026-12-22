@@ -1,4 +1,10 @@
-import { parseChf, rappen, roundTo5Rappen } from '@zero7/shared';
+import {
+  exceedsDiscountLimit,
+  parseChf,
+  rappen,
+  roundTo5Rappen,
+  type Discount,
+} from '@zero7/shared';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError, errorText } from './api/client';
 import { findVariantByGtin } from './api/inventory';
@@ -6,6 +12,7 @@ import {
   closeSession,
   createPairing,
   createReceipt,
+  fetchSettings,
   fetchCurrentSession,
   fetchDevice,
   fetchRegisters,
@@ -16,7 +23,10 @@ import {
   type PaymentMethod,
   type Register,
 } from './api/pos';
-import { cartReducer, cartTotal } from './cart';
+import { cartReducer, cartTotal, cartTotals } from './cart';
+import { DiscountEditor } from './DiscountEditor';
+import { Refunds } from './Refunds';
+import { loadPendingRefund, PENDING_REFUND_KEY } from './pending-refund';
 import { useI18n, type MessageKey } from './i18n';
 import { msg } from './translate';
 import {
@@ -30,6 +40,14 @@ import { isValidGtin } from './scanner';
 import { useScanner } from './use-scanner';
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
+
+/** Suggestions; any other reason can be typed. */
+const DISCOUNT_REASONS: readonly MessageKey[] = [
+  'Treuerabatt',
+  'Mängel',
+  'Personalrabatt',
+  'Aktion',
+];
 
 const PAYMENT_METHODS: ReadonlyArray<{
   id: PaymentMethod;
@@ -62,6 +80,15 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const [restored] = useState(() => loadPendingSale());
   const [sale, setSale] = useState<PendingSale | null>(restored);
   const [lines, dispatch] = useReducer(cartReducer, restored?.lines ?? []);
+  const [receiptDiscount, setReceiptDiscount] = useState<Discount | undefined>(restored?.discount);
+  const [reason, setReason] = useState(restored?.reason ?? '');
+  // Line (variant id) or 'receipt' whose discount is being edited.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'receipts' | 'return' | null>(null);
+  // A refund with an unknown outcome (pending-refund.ts) keeps the session open.
+  const [refundPending, setRefundPending] = useState(false);
+  const closeDialog = () => setDialog(null);
+  const [discountLimit, setDiscountLimit] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [manual, setManual] = useState('');
   const { t, tr, chf } = useI18n();
@@ -72,7 +99,50 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const locked = sale !== null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [report, setReport] = useState<ClosingReport | null>(null);
-  const total = cartTotal(lines);
+  const totals = cartTotals(lines, receiptDiscount);
+  const total = rappen(totals?.totalRappen ?? 0);
+  // Any discount entered needs a reason, also one that rounds to nothing.
+  const discounted = receiptDiscount !== undefined || lines.some((l) => l.discount);
+  // The pos service enforces the limit; the till only warns cashiers in advance.
+  const overLimit =
+    !canManage &&
+    discountLimit !== null &&
+    totals !== null &&
+    exceedsDiscountLimit(totals, Math.round(discountLimit * 100));
+  const resetDiscounts = () => {
+    setReceiptDiscount(undefined);
+    setReason('');
+    setEditing(null);
+  };
+
+  // Again when the dialog closes and when another tab of the till changes it.
+  const registerId = register?.id;
+  useEffect(() => {
+    if (!registerId) return;
+    const check = () => setRefundPending(loadPendingRefund(registerId) !== null);
+    check();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === PENDING_REFUND_KEY || e.key === null) check();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [registerId, dialog]);
+
+  // An empty cart (last unit removed, sale done or cancelled) starts without discounts.
+  useEffect(() => {
+    if (lines.length > 0) return;
+    setReceiptDiscount(undefined);
+    setReason('');
+    setEditing(null);
+  }, [lines.length]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    fetchSettings().then(
+      (s) => setDiscountLimit(s.discountLimitPercent),
+      () => setDiscountLimit(null),
+    );
+  }, [sessionId]);
 
   // Again on every visit: another device may have taken over this register meanwhile. A sale
   // with an unknown outcome keeps a known register until it is settled (after a reload the
@@ -175,7 +245,10 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     });
   }
 
-  useScanner((code) => void addByCode(code), active && !!register && !!sessionId && !locked);
+  useScanner(
+    (code) => void addByCode(code),
+    active && !!register && !!sessionId && !locked && dialog === null,
+  );
 
   /**
    * Sends the sale; the cart stays frozen until the outcome is known. Only a rejection of
@@ -184,7 +257,14 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
    */
   function pay(payment: PaymentMethod) {
     if (!sessionId || busy) return;
-    const current: PendingSale = sale ?? { id: crypto.randomUUID(), sessionId, payment, lines };
+    const current: PendingSale = sale ?? {
+      id: crypto.randomUUID(),
+      sessionId,
+      payment,
+      lines,
+      ...(receiptDiscount && { discount: receiptDiscount }),
+      ...(discounted && { reason: reason.trim() }),
+    };
     setPending((n) => n + 1);
     claimPendingSale(current)
       .then((claimed) => {
@@ -212,13 +292,20 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       id: current.id,
       sessionId: current.sessionId,
       payment: current.payment,
-      expectedTotalRappen: cartTotal(current.lines),
-      lines: current.lines.map((l) => ({ variantId: l.variantId, quantity: l.qty })),
+      expectedTotalRappen: cartTotal(current.lines, current.discount),
+      lines: current.lines.map((l) => ({
+        variantId: l.variantId,
+        quantity: l.qty,
+        ...(l.discount && { discount: l.discount }),
+      })),
+      ...(current.discount && { discount: current.discount }),
+      ...(current.reason && { reason: current.reason }),
     })
       .then((receipt) => {
         clearPendingSale(current.id);
         setSale(null);
         dispatch({ type: 'clear' });
+        resetDiscounts();
         setNotice({
           kind: 'ok',
           text: t('Beleg {number}: {amount} bezahlt', {
@@ -366,6 +453,12 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                 count: report.receipts,
               })}
             </p>
+            {(report.refunds ?? 0) > 0 && (
+              <p>{t('{count} Rückerstattungen', { count: report.refunds ?? 0 })}</p>
+            )}
+            {(report.discountRappen ?? 0) !== 0 && (
+              <p>{t('Rabatte {amount}', { amount: chf(rappen(report.discountRappen ?? 0)) })}</p>
+            )}
             <p>
               {t('Bar')} {chf(rappen(report.byPayment.cash))} · {t('Karte')}{' '}
               {chf(rappen(report.byPayment.card))} · TWINT {chf(rappen(report.byPayment.twint))}
@@ -423,34 +516,74 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             </div>
           ) : (
             <ul className="divide-y divide-line">
-              {lines.map((l) => (
-                <li key={l.variantId} className="flex items-center gap-4 px-6 py-4">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-lg font-medium">{l.name}</p>
-                    <p className="text-sm text-muted">{l.variant}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
+              {lines.map((l, i) => (
+                <li key={l.variantId} className="space-y-2 px-6 py-4">
+                  <div className="flex items-center gap-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-lg font-medium">{l.name}</p>
+                      <p className="text-sm text-muted">{l.variant}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={t('{name} eins weniger', { name: l.name })}
+                        disabled={locked}
+                        onClick={() => dispatch({ type: 'dec', variantId: l.variantId })}
+                        className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
+                      >
+                        −
+                      </button>
+                      <span className="w-8 text-center text-lg tabular-nums">{l.qty}</span>
+                      <button
+                        type="button"
+                        aria-label={t('{name} eins mehr', { name: l.name })}
+                        disabled={locked}
+                        onClick={() => dispatch({ type: 'inc', variantId: l.variantId })}
+                        className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
+                      >
+                        +
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      aria-label={t('{name} eins weniger', { name: l.name })}
+                      aria-label={t('Rabatt auf {name}', { name: l.name })}
+                      aria-pressed={editing === l.variantId}
                       disabled={locked}
-                      onClick={() => dispatch({ type: 'dec', variantId: l.variantId })}
-                      className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
+                      onClick={() => setEditing(editing === l.variantId ? null : l.variantId)}
+                      className={`min-h-11 rounded-xl border px-3 text-sm disabled:opacity-30 ${l.discount ? 'border-accent text-accent' : 'border-line text-muted'}`}
                     >
-                      −
+                      %
                     </button>
-                    <span className="w-8 text-center text-lg tabular-nums">{l.qty}</span>
-                    <button
-                      type="button"
-                      aria-label={t('{name} eins mehr', { name: l.name })}
-                      disabled={locked}
-                      onClick={() => dispatch({ type: 'inc', variantId: l.variantId })}
-                      className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
-                    >
-                      +
-                    </button>
+                    <span className="w-28 text-right tabular-nums">
+                      {l.discount && totals ? (
+                        <>
+                          <span className="block text-sm text-muted line-through">
+                            {chf(rappen(l.unitPrice * l.qty))}
+                          </span>
+                          <span className="block text-lg">
+                            {chf(
+                              rappen(
+                                (totals.lines.at(i)?.grossRappen ?? 0) -
+                                  (totals.lines.at(i)?.lineDiscountRappen ?? 0),
+                              ),
+                            )}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-lg">{chf(rappen(l.unitPrice * l.qty))}</span>
+                      )}
+                    </span>
                   </div>
-                  <span className="w-28 text-right text-lg tabular-nums">{chf(l.unitPrice)}</span>
+                  {editing === l.variantId && !locked && (
+                    <DiscountEditor
+                      label={t('Rabatt auf {name}', { name: l.name })}
+                      value={l.discount}
+                      onApply={(discount) => {
+                        dispatch({ type: 'discount', variantId: l.variantId, discount });
+                        setEditing(null);
+                      }}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -505,6 +638,12 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             <dt>{t('Artikel')}</dt>
             <dd className="tabular-nums">{lines.reduce((n, l) => n + l.qty, 0)}</dd>
           </div>
+          {discounted && totals && (
+            <div className="flex justify-between text-accent">
+              <dt>{t('Rabatt')}</dt>
+              <dd className="tabular-nums">−{chf(rappen(totals.discountRappen))}</dd>
+            </div>
+          )}
           <div className="flex justify-between text-3xl font-semibold">
             <dt>{t('Total')}</dt>
             <dd className="tabular-nums">{chf(total)}</dd>
@@ -516,6 +655,54 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             </div>
           )}
         </dl>
+
+        {lines.length > 0 && !locked && (
+          <div className="mt-4 space-y-2">
+            {editing === 'receipt' ? (
+              <DiscountEditor
+                label={t('Rabatt auf Beleg')}
+                value={receiptDiscount}
+                onApply={(discount) => {
+                  setReceiptDiscount(discount);
+                  setEditing(null);
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditing('receipt')}
+                className="min-h-11 w-full rounded-xl border border-line text-muted"
+              >
+                {receiptDiscount ? t('Rabatt auf Beleg ändern') : t('Rabatt auf Beleg')}
+              </button>
+            )}
+            {totals === null && <p className="text-bad">{t('Rabatt höher als der Betrag')}</p>}
+            {discounted && (
+              <label className="block">
+                <span className="text-sm text-muted">{t('Grund für den Rabatt')}</span>
+                <input
+                  list="discount-reasons"
+                  value={reason}
+                  maxLength={200}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="mt-1 min-h-11 w-full rounded-xl border border-line px-3"
+                />
+                <datalist id="discount-reasons">
+                  {DISCOUNT_REASONS.map((r) => (
+                    <option key={r} value={t(r)} />
+                  ))}
+                </datalist>
+              </label>
+            )}
+            {overLimit && (
+              <p className="text-bad">
+                {t('Über {limit} % Rabatt nur durch die Filialleitung', {
+                  limit: discountLimit ?? 0,
+                })}
+              </p>
+            )}
+          </div>
+        )}
 
         {sale && (
           <button
@@ -532,7 +719,9 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             <button
               key={m.id}
               type="button"
-              disabled={lines.length === 0 || busy}
+              disabled={
+                lines.length === 0 || busy || totals === null || (discounted && !reason.trim())
+              }
               onClick={() => pay(m.id)}
               className="min-h-16 rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-30"
             >
@@ -543,16 +732,64 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         <button
           type="button"
           disabled={lines.length === 0 || busy || locked}
-          onClick={() => dispatch({ type: 'clear' })}
+          onClick={() => {
+            dispatch({ type: 'clear' });
+            resetDiscounts();
+          }}
           className="mt-3 min-h-12 rounded-2xl border border-line text-muted disabled:opacity-30"
         >
           {t('Verkauf abbrechen')}
         </button>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={busy || locked}
+            onClick={() => setDialog('receipts')}
+            className="min-h-12 rounded-2xl border border-line disabled:opacity-30"
+          >
+            {t('Belege und Storno')}
+          </button>
+          <button
+            type="button"
+            disabled={busy || locked}
+            onClick={() => setDialog('return')}
+            className="min-h-12 rounded-2xl border border-line disabled:opacity-30"
+          >
+            {t('Retoure')}
+          </button>
+        </div>
+        {refundPending && !dialog && (
+          <button
+            type="button"
+            onClick={() => setDialog('return')}
+            className="mt-3 min-h-12 w-full rounded-2xl bg-bad text-cream"
+          >
+            {t('Offene Rückerstattung abschliessen')}
+          </button>
+        )}
+        {dialog && (
+          <Refunds
+            mode={dialog}
+            registerId={register.id}
+            sessionId={sessionId}
+            cashDrawer={register.cashDrawer}
+            onClose={closeDialog}
+            onDone={(text) => {
+              closeDialog();
+              setNotice({ kind: 'ok', text });
+            }}
+          />
+        )}
 
         <form
           className="mt-6 flex gap-2 border-t border-line pt-4"
           onSubmit={(e) => {
             e.preventDefault();
+            // Checked again at the moment of closing: another tab may have one open.
+            if (loadPendingRefund(register.id)) {
+              setRefundPending(true);
+              return;
+            }
             void run(async () => {
               const closing = await closeSession(
                 sessionId,
@@ -582,7 +819,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           )}
           <button
             type="submit"
-            disabled={lines.length > 0 || busy}
+            disabled={lines.length > 0 || busy || refundPending}
             className="min-h-12 flex-1 rounded-2xl border border-line text-muted disabled:opacity-30"
           >
             {t('Kasse schliessen')}

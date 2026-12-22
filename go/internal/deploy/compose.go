@@ -104,6 +104,11 @@ func (c ComposeStack) Deploy(ctx context.Context, rel Release) error {
 
 	// The release given on the command line wins over values in the settings file.
 	rv := rel.Env()
+	natsConfig, err := natsConfigDigest(c.Dir)
+	if err != nil {
+		return err
+	}
+	rv = append(rv, "ZERO7_NATS_CONFIG="+natsConfig)
 	args := append(composeBase(c.Dir, env), "up", "--detach")
 	if rel.Registry == LocalRegistry {
 		// The project images carry pull_policy never (ZERO7_PULL_POLICY); "--pull" would
@@ -187,6 +192,21 @@ func tlsDigest(dir string) (string, error) {
 		h.Write(sum[:])
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// natsConfigDigest identifies nats.conf. NATS reads it (logins, permissions) only at start;
+// the digest is part of the nats service's environment, so compose recreates the container
+// when the file changes, before the services that need the new permissions start.
+func natsConfigDigest(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "nats.conf"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8]), nil
 }
 
 // deployedDigest is empty if nothing was deployed yet (or the record is unreadable).
