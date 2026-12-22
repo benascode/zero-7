@@ -285,6 +285,7 @@ func TestCheckEnvFile(t *testing.T) {
 func TestComposeDeploy(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ".env"), "ZERO7_TAG=old\n")
+	writeFile(t, filepath.Join(dir, "nats.conf"), "port: 4222\n")
 	// Six api replicas run (autoscaled with --max api=6): the deploy keeps all of them,
 	// even above the default limit of 4.
 	ps := strings.Repeat("a\tapi\tr/zero7-api:old\n", 6) + "s1\tshop\tr/zero7-shop:old\n"
@@ -309,6 +310,18 @@ func TestComposeDeploy(t *testing.T) {
 	if got := strings.Join(f.calls[1].Env, " "); !strings.HasPrefix(got, "ZERO7_REGISTRY="+DefaultRegistry+" ZERO7_TAG=abc ZERO7_API_DIGEST= ") {
 		t.Errorf("env = %s", got)
 	}
+	natsEnv := func() string {
+		for _, e := range f.calls[1].Env {
+			if v, ok := strings.CutPrefix(e, "ZERO7_NATS_CONFIG="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	before := natsEnv()
+	if before == "" {
+		t.Error("no digest of nats.conf in the environment")
+	}
 	if _, err := os.Stat(filepath.Join(dir, "tls", "server.key")); err != nil {
 		t.Errorf("no certificate: %v", err)
 	}
@@ -319,6 +332,18 @@ func TestComposeDeploy(t *testing.T) {
 	}
 	if strings.Contains(f.calls[1].String(), "--force-recreate") {
 		t.Error("recreated although certificates are valid")
+	}
+	if natsEnv() != before {
+		t.Error("digest of an unchanged nats.conf changed")
+	}
+	// Changed permissions: a new digest, so compose recreates the NATS container.
+	writeFile(t, filepath.Join(dir, "nats.conf"), "port: 4222\nauthorization {}\n")
+	f.calls = nil
+	if err := c.Deploy(context.Background(), Release{Registry: DefaultRegistry, Tag: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	if natsEnv() == before {
+		t.Error("changed nats.conf keeps its digest")
 	}
 	// A certificate replaced outside the deploy (compose certs --force) forces a recreate.
 	if err := os.Remove(filepath.Join(dir, "tls", "server.crt")); err != nil {

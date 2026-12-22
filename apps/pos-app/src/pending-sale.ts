@@ -1,4 +1,5 @@
 import type { PaymentMethod } from './api/pos';
+import type { Discount } from '@zero7/shared';
 import type { CartLine } from './cart';
 
 /**
@@ -11,6 +12,9 @@ export interface PendingSale {
   sessionId: string;
   payment: PaymentMethod;
   lines: CartLine[];
+  /** Discount on the whole receipt and the reason for any discount. */
+  discount?: Discount;
+  reason?: string;
 }
 
 const KEY = 'zero7.pos.pendingSale';

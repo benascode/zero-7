@@ -135,6 +135,21 @@ export const events = {
       payment: z.enum(['cash', 'card', 'twint']),
     }),
   },
+  /** Storno or return at the till: the units go back into stock at the till's location. */
+  'pos.receipt.refunded': {
+    version: 1,
+    data: z.object({
+      receiptNumber: z.string().min(1),
+      originalReceiptNumber: z.string().min(1),
+      kind: z.enum(['storno', 'return']),
+      sessionId: z.string().min(1),
+      location: stockLocation,
+      lines: z.array(saleLine).min(1),
+      /** Amount paid back (positive). */
+      totalRappen: rappen,
+      payment: z.enum(['cash', 'card', 'twint']),
+    }),
+  },
 } as const;
 
 export type EventType = keyof typeof events;

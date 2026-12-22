@@ -304,4 +304,72 @@ export const fr = {
   'Kassensitzung nicht gefunden – neu laden': 'Session de caisse introuvable – recharger',
   'Kasse nicht gefunden': 'Caisse introuvable',
   Steuerfrei: 'Exonéré',
+  Anwenden: 'Appliquer',
+  Rabatt: 'Rabais',
+  Einheit: 'Unité',
+  Entfernen: 'Supprimer',
+  'Rabatt auf {name}': 'Rabais sur {name}',
+  'Rabatt auf Beleg': 'Rabais sur le ticket',
+  'Rabatt auf Beleg ändern': 'Modifier le rabais du ticket',
+  'Rabatt höher als der Betrag': 'Rabais supérieur au montant',
+  'Grund für den Rabatt': 'Motif du rabais',
+  'Über {limit} % Rabatt nur durch die Filialleitung':
+    'Rabais au-delà de {limit} % uniquement par la gérance',
+  Treuerabatt: 'Rabais fidélité',
+  Mängel: 'Défauts',
+  Personalrabatt: 'Rabais personnel',
+  Aktion: 'Promotion',
+  'Belege und Storno': 'Tickets et annulation',
+  Retoure: 'Retour',
+  Storno: 'Annulation',
+  Stornieren: 'Annuler',
+  storniert: 'annulé',
+  Grund: 'Motif',
+  'Falsch erfasst': 'Saisie erronée',
+  Umtausch: 'Échange',
+  Defekt: 'Défectueux',
+  'Passt nicht': 'Ne va pas',
+  'Noch keine Belege.': 'Pas encore de tickets.',
+  'Beleg {number} stornieren': 'Annuler le ticket {number}',
+  'Storno {number}: {amount} zurück ({payment})':
+    'Annulation {number} : {amount} remboursé ({payment})',
+  'Retoure {number}: {amount} zurück ({payment})':
+    'Retour {number} : {amount} remboursé ({payment})',
+  Belegnummer: 'Numéro du ticket',
+  'Belegnummer, z. B. 2026-000123': 'Numéro du ticket, p. ex. 2026-000123',
+  '{left} von {quantity} rückgabefähig': '{left} sur {quantity} retournables',
+  'Zurück: {amount} ({payment})': 'Remboursement : {amount} ({payment})',
+  Rückerstatten: 'Rembourser',
+  'Rabatt nur mit Grund': 'Rabais uniquement avec un motif',
+  'Rabatt über der Grenze – nur durch die Filialleitung':
+    'Rabais au-delà de la limite – uniquement par la gérance',
+  'Rückerstattung nur mit Grund': 'Remboursement uniquement avec un motif',
+  'Beleg nicht gefunden': 'Ticket introuvable',
+  'Beleg ist bereits storniert': 'Ticket déjà annulé',
+  'Nur Belege der offenen Kasse können storniert werden – sonst Retoure':
+    'Seuls les tickets de la caisse ouverte peuvent être annulés – sinon retour',
+  'Beleg hat bereits Retouren – den Rest als Retoure erfassen':
+    'Le ticket a déjà des retours – saisir le reste comme retour',
+  'Bargeld zurück nur an der zentralen Kasse':
+    'Remboursement en espèces uniquement à la caisse centrale',
+  'Artikel nicht auf dem Beleg': 'Article absent du ticket',
+  'Mehr als noch zurückgegeben werden kann': 'Plus que ce qui peut encore être retourné',
+  'Betrag hat sich geändert – Beleg neu laden': 'Le montant a changé – recharger le ticket',
+  '{count} Rückerstattungen': '{count} remboursements',
+  'Rabatte {amount}': 'Rabais {amount}',
+  'Rückerstattung zu Beleg {number} ist noch offen.':
+    'Le remboursement du ticket {number} est encore en suspens.',
+  'Rückerstattung läuft …': 'Remboursement en cours …',
+  'Rückerstattung erneut senden': 'Renvoyer le remboursement',
+  '{error} – Rückerstattung unklar, bitte erneut senden':
+    '{error} – remboursement incertain, veuillez le renvoyer',
+  'Ein rabattierter Artikel darf nur auf einer Zeile stehen':
+    'Un article avec rabais ne peut figurer que sur une ligne',
+  'Retoure erfasst': 'Retour enregistré',
+  'Rückerstattung konnte nicht gespeichert werden': 'Le remboursement n’a pas pu être enregistré',
+  'Eine andere Rückerstattung ist noch offen – zuerst abschliessen':
+    'Un autre remboursement est encore en suspens – le terminer d’abord',
+  'Offene Rückerstattung abschliessen': 'Terminer le remboursement en suspens',
+  'Rückerstattung wurde in einem anderen Tab abgeschlossen':
+    'Le remboursement a été terminé dans un autre onglet',
 };

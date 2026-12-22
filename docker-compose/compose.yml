@@ -199,6 +199,8 @@ services:
       NATS_PASSWORD_INVENTORY: ${NATS_INVENTORY_PASSWORD:?set NATS_INVENTORY_PASSWORD}
       NATS_PASSWORD_NOTIFICATION: ${NATS_NOTIFICATION_PASSWORD:?set NATS_NOTIFICATION_PASSWORD}
       NATS_PASSWORD_POS: ${NATS_POS_PASSWORD:?set NATS_POS_PASSWORD}
+      # Set by zero7ctl deploy: a changed nats.conf recreates the container (read at start only).
+      ZERO7_NATS_CONFIG: ${ZERO7_NATS_CONFIG:-}
     volumes:
       - ./nats.conf:/etc/nats/nats.conf:ro
       - ./tls/server.crt:/etc/nats/tls/server.crt:ro
@@ -304,6 +306,7 @@ services:
       DB_PASSWORD: ${POS_DB_PASSWORD}
       NATS_USER: pos
       NATS_PASSWORD: ${NATS_POS_PASSWORD:?set NATS_POS_PASSWORD}
+      POS_DISCOUNT_LIMIT_PERCENT: ${POS_DISCOUNT_LIMIT_PERCENT:-10}
       OTEL_SERVICE_NAME: zero7-pos
     depends_on:
       pos-migrate: { condition: service_completed_successfully }

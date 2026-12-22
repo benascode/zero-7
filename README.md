@@ -59,7 +59,10 @@ Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose
   the dashboard, ADR-0007).
 - **Till app** for tablets and phones (PWA): every device paired with one register by a one-time code, cash sessions with float and counted cash, barcode scanning,
   receipts with server-side prices, cash only at the central register with rounding to 5 Rappen, daily closing
-  (Z report).
+  (Z report). Discounts per line or receipt (percent or francs, always with a reason; cashiers up to
+  `POS_DISCOUNT_LIMIT_PERCENT`, default 10 %, store management above), storno of a receipt of the open session and
+  returns by receipt number with a choice of units: counter-receipts in the journal, stock booked back, the money
+  refunded with the original payment method (cash only at the central register).
 - **Stock app** in the same PWA: scan a barcode (hand scanner or the device camera), show the product, capture
   unknown products as drafts (quick capture) with own EAN-13 codes for products without a manufacturer code.
   Labels as PDF for A4 sheets (3 × 8, 70 × 37 mm: name, size/colour, price, EAN barcode) from scanned articles or a

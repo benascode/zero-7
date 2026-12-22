@@ -69,16 +69,54 @@ test('store management creates registers and pairs a device that sells', async (
   await device.getByLabel('Wechselgeld in der Schublade (CHF)').fill('200');
   await device.getByRole('button', { name: 'Kasse öffnen' }).click();
 
-  await device.getByPlaceholder('Strichcode manuell eingeben').fill(CODE);
-  await device.getByRole('button', { name: 'Hinzufügen' }).click();
+  const scan = async () => {
+    await device.getByPlaceholder('Strichcode manuell eingeben').fill(CODE);
+    await device.getByRole('button', { name: 'Hinzufügen' }).click();
+  };
+  await scan();
   await expect(device.getByRole('status')).toContainText('hinzugefügt');
   await device.getByRole('button', { name: 'Bar', exact: true }).click();
   const paid = device.getByRole('status');
   await expect(paid).toContainText(/Beleg \S+: CHF\s\S+ bezahlt/);
   const payable = rappenOf(await paid.innerText());
+  const cashNumber = /Beleg (\S+):/.exec(await paid.innerText())?.[1] ?? '';
 
-  // The drawer holds the float plus the sale: no difference.
-  await device.getByPlaceholder('Gezählt CHF').fill(((20_000 + payable) / 100).toFixed(2));
+  // --- Discounted card sale, then cancelled -------------------------------------------
+  await scan();
+  await scan();
+  await expect(device.getByRole('listitem').getByText('2', { exact: true })).toBeVisible();
+  await device.getByRole('button', { name: 'Rabatt auf Wollfleece-Overall' }).click();
+  await device.getByLabel('Rabatt', { exact: true }).fill('10');
+  await device.getByRole('button', { name: 'Anwenden' }).click();
+  await expect(device.getByText(/^−CHF/)).toBeVisible();
+  const karte = device.getByRole('button', { name: 'Karte', exact: true });
+  // A discount needs a reason before payment.
+  await expect(karte).toBeDisabled();
+  await device.getByLabel('Grund für den Rabatt').fill('Treuerabatt');
+  await karte.click();
+  await expect(paid).toContainText(/Beleg \S+: CHF\s\S+ bezahlt/);
+  const cardNumber = /Beleg (\S+):/.exec(await paid.innerText())?.[1] ?? '';
+
+  await device.getByRole('button', { name: 'Belege und Storno' }).click();
+  const dialog = device.getByRole('dialog');
+  const row = dialog.getByRole('listitem').filter({ hasText: cardNumber });
+  await row.getByRole('button', { name: 'Stornieren' }).click();
+  await dialog.getByLabel('Grund').fill('Falsch erfasst');
+  await dialog.getByRole('button', { name: `Beleg ${cardNumber} stornieren` }).click();
+  await expect(paid).toContainText(/Storno \S+: CHF\s\S+ zurück \(Karte\)/);
+
+  // --- Return of the cash sale: the money leaves the drawer ---------------------------
+  await device.getByRole('button', { name: 'Retoure', exact: true }).click();
+  await dialog.getByLabel('Belegnummer').fill(cashNumber);
+  await dialog.getByRole('button', { name: 'Suchen' }).click();
+  await dialog.getByRole('button', { name: /eins mehr$/ }).click();
+  await dialog.getByLabel('Grund').fill('Passt nicht');
+  await dialog.getByRole('button', { name: 'Rückerstatten' }).click();
+  await expect(paid).toContainText(/Retoure \S+: CHF\s\S+ zurück \(Bar\)/);
+  expect(rappenOf(await paid.innerText())).toBe(payable);
+
+  // The drawer holds the float; the sale went back: no difference.
+  await device.getByPlaceholder('Gezählt CHF').fill('200.00');
   await close.click();
   await expect(device.getByText(/Letzter Abschluss: \d+ Belege/)).toBeVisible();
   await expect(device.getByText(/Differenz CHF\s*0\.00/)).toBeVisible();

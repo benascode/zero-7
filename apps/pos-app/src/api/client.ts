@@ -21,6 +21,8 @@ export class ApiError extends Error {
     message: string,
     readonly kind: ApiErrorKind,
     readonly params?: Record<string, string | number>,
+    /** A business message the service is known to send (a definite answer, not a proxy's). */
+    readonly known = false,
   ) {
     super(message);
     this.name = 'ApiError';

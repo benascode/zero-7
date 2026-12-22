@@ -58,6 +58,15 @@ export function movementsFor(
         reference: d.receiptNumber,
       }));
     }
+    case 'pos.receipt.refunded': {
+      // Storno or return: the units come back where the till sells from.
+      const d = event.data as Envelope<'pos.receipt.refunded'>['data'];
+      // The SKU is the one on the original receipt: it must not replace today's.
+      return d.lines.map((l) => ({
+        ...returnOf(l, d.location, l.quantity, d.receiptNumber),
+        historicalSku: true,
+      }));
+    }
     default:
       return [];
   }

@@ -8,17 +8,26 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createEvent } from '@zero7/contracts';
-import { truncate } from '@zero7/shared';
+import {
+  exceedsDiscountLimit,
+  refundAmount,
+  truncate,
+  DiscountError,
+  type Discount,
+} from '@zero7/shared';
 import { enqueue, type Sql } from '@zero7/messaging';
 import type { Db } from '@zero7/service-kit';
 import type { Catalog } from './catalog.js';
 import type { Env } from './env.js';
 import { entryHash, GENESIS_HASH, verifyChain, type JournalKind } from './journal.js';
 import {
+  lineNet,
   receiptTotals,
+  refundTotals,
+  type RefundedSoFar,
   ReceiptRuleError,
   type PaymentMethod,
-  type PricedLine,
+  type ReceiptLine,
   type VatLine,
 } from './receipt.js';
 import { CATALOG, DB, ENV } from './tokens.js';
@@ -44,18 +53,61 @@ function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+export type ReceiptKind = 'sale' | 'storno' | 'return';
+
 export interface Receipt {
   id: string;
   number: string;
+  kind: ReceiptKind;
   sessionId: string;
   payment: PaymentMethod;
   totalRappen: number;
   roundingRappen: number;
   payableRappen: number;
-  lines: PricedLine[];
+  discountRappen: number;
+  lines: ReceiptLine[];
   vat: VatLine[];
+  /** Counter-receipts: the receipt they refund, and why. Sales with a discount: why. */
+  refersTo?: string;
+  reason?: string;
+  /** Sales: the discount entered on the whole receipt. */
+  receiptDiscount?: Discount;
   createdBy: string;
   createdAt: string;
+}
+
+/** A sale as the return dialog sees it. */
+export interface Refundable {
+  number: string;
+  payment: PaymentMethod;
+  createdAt: string;
+  lines: {
+    variantId: string;
+    name: string;
+    quantity: number;
+    netRappen: number;
+    /** Units not returned yet, and what earlier returns paid for this line. */
+    left: number;
+    refundedRappen: number;
+  }[];
+  stornoed: boolean;
+  /** Everything earlier counter-receipts paid back (positive). */
+  refunded: { totalRappen: number; payableRappen: number };
+}
+
+/** A receipt of the open session as the till lists it, with what was refunded from it. */
+export interface SessionReceipt {
+  id: string;
+  number: string;
+  kind: ReceiptKind;
+  payment: PaymentMethod;
+  /** Before cash rounding: what a storno must take back. */
+  totalRappen: number;
+  payableRappen: number;
+  createdAt: string;
+  /** Sales only: cancelled, or partly returned. */
+  stornoed: boolean;
+  returned: boolean;
 }
 
 export interface ClosingReport {
@@ -63,8 +115,12 @@ export interface ClosingReport {
   registerId: string;
   openedAt: string;
   closedAt: string;
+  /** Sales; counter-receipts are counted in refunds. */
   receipts: number;
+  refunds: number;
+  /** Net of refunds, per payment method. */
   byPayment: Record<PaymentMethod, number>;
+  discountRappen: number;
   vat: VatLine[];
   openingFloatRappen: number;
   expectedCashRappen: number;
@@ -87,6 +143,46 @@ function one<T>(rows: T[]): T {
   return row;
 }
 
+interface ReceiptRow {
+  id: string;
+  number: string;
+  kind: ReceiptKind;
+  session_id: string;
+  payment: PaymentMethod;
+  total: number;
+  rounding: number;
+  payable: number;
+  discount: number;
+  lines: ReceiptLine[];
+  vat: VatLine[];
+  refers_to: string | null;
+  reason: string | null;
+  receipt_discount: Discount | null;
+  created_by: string;
+  created_at: Date;
+}
+
+function receiptOf(r: ReceiptRow): Receipt {
+  return {
+    id: r.id,
+    number: r.number,
+    kind: r.kind,
+    sessionId: r.session_id,
+    payment: r.payment,
+    totalRappen: r.total,
+    roundingRappen: r.rounding,
+    payableRappen: r.payable,
+    discountRappen: r.discount,
+    lines: r.lines,
+    vat: r.vat,
+    ...(r.refers_to && { refersTo: r.refers_to }),
+    ...(r.reason && { reason: r.reason }),
+    ...(r.receipt_discount && { receiptDiscount: r.receipt_discount }),
+    createdBy: r.created_by,
+    createdAt: r.created_at.toISOString(),
+  };
+}
+
 /** Postgres unique violation. */
 const isUniqueViolation = (err: unknown, constraint?: string) => {
   const e = err as { code?: string; constraint?: string };
@@ -100,15 +196,23 @@ const MAX_RECEIPT_RAPPEN = 10_000_000;
 
 /** A retry must repeat the stored sale exactly, otherwise its id was reused. */
 export function isSameSale(
-  stored: Pick<Receipt, 'sessionId' | 'payment' | 'lines' | 'totalRappen'>,
+  stored: Pick<Receipt, 'sessionId' | 'payment' | 'lines' | 'totalRappen'> &
+    Partial<Pick<Receipt, 'kind' | 'reason' | 'receiptDiscount'>>,
   sessionId: string,
   payment: PaymentMethod,
   quantities: ReadonlyMap<string, number>,
   expectedTotalRappen: number,
+  discounts: ReadonlyMap<string, Discount> = new Map(),
+  reason?: string,
+  receiptDiscount?: Discount,
 ): boolean {
   // The total agreed on the device (before cash rounding), not today's prices: a genuine
   // retry stays valid after a price change, a different sale with the same id does not.
   return (
+    (stored.kind ?? 'sale') === 'sale' &&
+    (stored.reason ?? undefined) === (reason || undefined) &&
+    sameDiscount(stored.receiptDiscount, receiptDiscount) &&
+    stored.lines.every((l) => sameDiscount(l.discount, discounts.get(l.variantId))) &&
     stored.sessionId === sessionId &&
     stored.payment === payment &&
     stored.totalRappen === expectedTotalRappen &&
@@ -117,11 +221,65 @@ export function isSameSale(
   );
 }
 
+function sameDiscount(a?: Discount, b?: Discount): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** A refund retry must repeat the stored counter-receipt, otherwise its id was reused. */
+export function isSameRefund(
+  stored: Pick<
+    Receipt,
+    'kind' | 'sessionId' | 'lines' | 'totalRappen' | 'payableRappen' | 'refersTo' | 'reason'
+  >,
+  input: {
+    kind: 'storno' | 'return';
+    sessionId: string;
+    lines?: readonly { variantId: string; quantity: number }[];
+    reason: string;
+    expectedTotalRappen: number;
+    expectedPayableRappen?: number;
+  },
+  originalId: string | undefined,
+): boolean {
+  const same =
+    (input.expectedPayableRappen === undefined ||
+      -stored.payableRappen === input.expectedPayableRappen) &&
+    stored.kind === input.kind &&
+    stored.sessionId === input.sessionId &&
+    stored.refersTo === originalId &&
+    stored.reason === input.reason.trim() &&
+    -stored.totalRappen === input.expectedTotalRappen;
+  if (!same || input.kind === 'storno') return same;
+  const wanted = quantitiesOf(input.lines ?? []);
+  return (
+    stored.lines.length === wanted.size &&
+    stored.lines.every((l) => wanted.get(l.variantId) === l.quantity)
+  );
+}
+
+function quantitiesOf(lines: readonly { variantId: string; quantity: number }[]) {
+  const sum = new Map<string, number>();
+  for (const l of lines) sum.set(l.variantId, (sum.get(l.variantId) ?? 0) + l.quantity);
+  return sum;
+}
+
+/** Event lines of a receipt: the paid amount per line, so stock values use real prices. */
+function eventLines(lines: readonly ReceiptLine[]) {
+  return lines.map((l) => ({
+    sku: l.sku,
+    variantId: l.variantId,
+    quantity: l.quantity,
+    unitPriceRappen: Math.round(lineNet(l) / l.quantity),
+    lineTotalRappen: lineNet(l),
+    name: truncate(l.name, 200),
+  }));
+}
+
 @Injectable()
 export class PosService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(ENV) private readonly env: Pick<Env, 'DB_SCHEMA'>,
+    @Inject(ENV) private readonly env: Pick<Env, 'DB_SCHEMA' | 'POS_DISCOUNT_LIMIT_PERCENT'>,
     @Inject(CATALOG) private readonly catalog: Catalog,
   ) {}
 
@@ -295,22 +453,47 @@ export class PosService {
       sessionId: string;
       payment: PaymentMethod;
       expectedTotalRappen: number;
-      lines: { variantId: string; quantity: number }[];
+      lines: { variantId: string; quantity: number; discount?: Discount }[];
+      /** Discount on the whole receipt, after the line discounts. */
+      discount?: Discount;
+      /** Required with any discount. */
+      reason?: string;
     },
     staffId: string,
     credentials: Record<string, string>,
     deviceRegisterId: string,
+    /** Store management may give any discount; others up to POS_DISCOUNT_LIMIT_PERCENT. */
+    unlimitedDiscount = false,
   ): Promise<Receipt> {
     await this.db.transaction((tx) =>
       this.assertSessionOnDevice(tx, input.sessionId, deviceRegisterId),
     );
-    const quantities = new Map<string, number>();
+    const quantities = quantitiesOf(input.lines);
+    const discounts = new Map<string, Discount>();
     for (const l of input.lines) {
-      quantities.set(l.variantId, (quantities.get(l.variantId) ?? 0) + l.quantity);
+      if (l.discount) discounts.set(l.variantId, l.discount);
+    }
+    // Same article on two lines: one discount could not tell which units it is for.
+    if (discounts.size > 0 && quantities.size !== input.lines.length) {
+      throw new UnprocessableEntityException('a discounted article can only be on one line');
+    }
+    const discounted = discounts.size > 0 || input.discount !== undefined;
+    if (discounted && !input.reason?.trim()) {
+      throw new UnprocessableEntityException('a discount needs a reason');
     }
     const replay = (stored: Receipt): Receipt => {
       if (
-        !isSameSale(stored, input.sessionId, input.payment, quantities, input.expectedTotalRappen)
+        !isSameSale(
+          stored,
+          input.sessionId,
+          input.payment,
+          quantities,
+          input.expectedTotalRappen,
+          discounts,
+          // Stored only with a discount: a reason without one is not part of the sale.
+          discounted ? input.reason?.trim() : undefined,
+          input.discount,
+        )
       ) {
         throw new ConflictException('receipt id already used');
       }
@@ -326,10 +509,11 @@ export class PosService {
 
     try {
       const variants = await this.catalog.variants([...quantities.keys()], credentials);
-      const lines: PricedLine[] = [...quantities].map(([variantId, quantity]) => {
+      const lines = [...quantities].map(([variantId, quantity]) => {
         const v = variants.get(variantId);
         if (!v) throw new UnprocessableEntityException(`unknown variant ${variantId}`);
-        return { ...v, quantity };
+        const discount = discounts.get(variantId);
+        return { ...v, quantity, ...(discount && { discount }) };
       });
       return await this.db.transaction(async (tx) => {
         const [session] = await tx.query<SessionRow & { cash_drawer: boolean; location: string }>(
@@ -343,71 +527,63 @@ export class PosService {
 
         let totals;
         try {
-          totals = receiptTotals(lines, input.payment, { cashDrawer: session.cash_drawer });
+          totals = receiptTotals(
+            lines,
+            input.payment,
+            { cashDrawer: session.cash_drawer },
+            input.discount,
+          );
         } catch (err) {
           if (err instanceof ReceiptRuleError) throw new UnprocessableEntityException(err.message);
           throw err;
         }
-        if (totals.totalRappen > MAX_RECEIPT_RAPPEN) {
+        const limitBp = Math.round(this.env.POS_DISCOUNT_LIMIT_PERCENT * 100);
+        if (
+          !unlimitedDiscount &&
+          totals.discountRappen > 0 &&
+          exceedsDiscountLimit(
+            {
+              lines: totals.lines.map((l) => ({
+                grossRappen: l.unitPriceRappen * l.quantity,
+                lineDiscountRappen: l.lineDiscountRappen ?? 0,
+                receiptDiscountRappen: l.receiptDiscountRappen ?? 0,
+                netRappen: lineNet(l),
+              })),
+              grossRappen: totals.totalRappen + totals.discountRappen,
+              discountRappen: totals.discountRappen,
+              totalRappen: totals.totalRappen,
+            },
+            limitBp,
+          )
+        ) {
+          throw new UnprocessableEntityException('discount above the limit needs store management');
+        }
+        if (totals.totalRappen + totals.discountRappen > MAX_RECEIPT_RAPPEN) {
           throw new UnprocessableEntityException('receipt total too high');
         }
         if (totals.totalRappen !== input.expectedTotalRappen) {
           throw new ConflictException('prices have changed');
         }
-        const year = new Date().getUTCFullYear();
-        const counter = one(
-          await tx.query<{ last: number }>(
-            `INSERT INTO "receipt_counter" ("year", "last") VALUES ($1, 1)
-           ON CONFLICT ("year") DO UPDATE SET "last" = "receipt_counter"."last" + 1
-           RETURNING "last"`,
-            [year],
-          ),
-        );
-        const number = `${year}-${String(counter.last).padStart(6, '0')}`;
-        const row = one(
-          await tx.query<{ created_at: Date }>(
-            `INSERT INTO "receipt" ("id", "number", "session_id", "payment", "total", "rounding",
-             "payable", "lines", "vat", "created_by")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "created_at"`,
-            [
-              input.id,
-              number,
-              input.sessionId,
-              input.payment,
-              totals.totalRappen,
-              totals.roundingRappen,
-              totals.payableRappen,
-              JSON.stringify(lines),
-              JSON.stringify(totals.vat),
-              staffId,
-            ],
-          ),
-        );
-        const receipt: Receipt = {
+        const { lines: booked, ...amounts } = totals;
+        const receipt = await this.insertReceipt(tx, {
           id: input.id,
-          number,
+          kind: 'sale',
           sessionId: input.sessionId,
           payment: input.payment,
-          ...totals,
-          lines,
+          ...amounts,
+          lines: booked,
+          ...(discounted && { reason: input.reason!.trim() }),
+          ...(input.discount && { receiptDiscount: input.discount }),
           createdBy: staffId,
-          createdAt: row.created_at.toISOString(),
-        };
-        await this.journal(tx, 'receipt', receipt);
+        });
         await enqueue(
           tx,
           createEvent('pos.receipt.completed', 'pos', {
-            receiptNumber: number,
+            receiptNumber: receipt.number,
             sessionId: input.sessionId,
             location: session.location as 'shop' | 'storeroom',
-            lines: lines.map((l) => ({
-              sku: l.sku,
-              variantId: l.variantId,
-              quantity: l.quantity,
-              unitPriceRappen: l.unitPriceRappen,
-              name: truncate(l.name, 200),
-            })),
-            totalRappen: totals.payableRappen,
+            lines: eventLines(booked),
+            totalRappen: amounts.payableRappen,
             payment: input.payment,
           }),
           this.env.DB_SCHEMA,
@@ -431,37 +607,329 @@ export class PosService {
     return this.findReceipt(`"id" = $1`, id);
   }
 
-  private async findReceipt(where: string, value: string): Promise<Receipt | null> {
+  private async findReceipt(where: string, value: string, tx?: Sql): Promise<Receipt | null> {
+    const read = async (q: Sql) => {
+      const [r] = await q.query<ReceiptRow>(`SELECT * FROM "receipt" WHERE ${where}`, [value]);
+      return r ? receiptOf(r) : null;
+    };
+    return tx ? read(tx) : this.db.transaction(read);
+  }
+
+  /** Numbers, stores and journals a receipt (sale or counter-receipt). */
+  private async insertReceipt(tx: Sql, r: Omit<Receipt, 'number' | 'createdAt'>): Promise<Receipt> {
+    const year = new Date().getUTCFullYear();
+    const counter = one(
+      await tx.query<{ last: number }>(
+        `INSERT INTO "receipt_counter" ("year", "last") VALUES ($1, 1)
+         ON CONFLICT ("year") DO UPDATE SET "last" = "receipt_counter"."last" + 1
+         RETURNING "last"`,
+        [year],
+      ),
+    );
+    const number = `${year}-${String(counter.last).padStart(6, '0')}`;
+    const row = one(
+      await tx.query<{ created_at: Date }>(
+        `INSERT INTO "receipt" ("id", "number", "kind", "session_id", "payment", "total",
+           "rounding", "payable", "discount", "lines", "vat", "refers_to", "reason",
+           "receipt_discount", "created_by")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+         RETURNING "created_at"`,
+        [
+          r.id,
+          number,
+          r.kind,
+          r.sessionId,
+          r.payment,
+          r.totalRappen,
+          r.roundingRappen,
+          r.payableRappen,
+          r.discountRappen,
+          JSON.stringify(r.lines),
+          JSON.stringify(r.vat),
+          r.refersTo ?? null,
+          r.reason ?? null,
+          r.receiptDiscount ? JSON.stringify(r.receiptDiscount) : null,
+          r.createdBy,
+        ],
+      ),
+    );
+    const receipt: Receipt = { ...r, number, createdAt: row.created_at.toISOString() };
+    await this.journal(tx, 'receipt', receipt);
+    return receipt;
+  }
+
+  /** Receipts of the device's open session, newest first, with storno/return state. */
+  async sessionReceipts(sessionId: string, deviceRegisterId: string): Promise<SessionReceipt[]> {
     return this.db.transaction(async (tx) => {
-      const [r] = await tx.query<{
+      await this.assertSessionOnDevice(tx, sessionId, deviceRegisterId);
+      const [session] = await tx.query<{ closed_at: Date | null }>(
+        `SELECT "closed_at" FROM "cash_session" WHERE "id" = $1`,
+        [sessionId],
+      );
+      if (session?.closed_at) throw new ConflictException('session is closed');
+      const rows = await tx.query<{
         id: string;
         number: string;
-        session_id: string;
+        kind: ReceiptKind;
         payment: PaymentMethod;
         total: number;
-        rounding: number;
         payable: number;
-        lines: PricedLine[];
-        vat: VatLine[];
-        created_by: string;
         created_at: Date;
-      }>(`SELECT * FROM "receipt" WHERE ${where}`, [value]);
-      return r
-        ? {
-            id: r.id,
-            number: r.number,
-            sessionId: r.session_id,
-            payment: r.payment,
-            totalRappen: r.total,
-            roundingRappen: r.rounding,
-            payableRappen: r.payable,
-            lines: r.lines,
-            vat: r.vat,
-            createdBy: r.created_by,
-            createdAt: r.created_at.toISOString(),
-          }
-        : null;
+        stornoed: boolean;
+        returned: boolean;
+      }>(
+        `SELECT r."id", r."number", r."kind", r."payment", r."total", r."payable", r."created_at",
+           EXISTS (SELECT 1 FROM "receipt" c WHERE c."refers_to" = r."id" AND c."kind" = 'storno') AS "stornoed",
+           EXISTS (SELECT 1 FROM "receipt" c WHERE c."refers_to" = r."id" AND c."kind" = 'return') AS "returned"
+           FROM "receipt" r WHERE r."session_id" = $1 ORDER BY r."created_at" DESC, r."number" DESC`,
+        [sessionId],
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        number: r.number,
+        kind: r.kind,
+        payment: r.payment,
+        totalRappen: r.total,
+        payableRappen: r.payable,
+        createdAt: r.created_at.toISOString(),
+        stornoed: r.stornoed,
+        returned: r.returned,
+      }));
     });
+  }
+
+  /**
+   * A sale with what can still be returned per line, for the return dialog: the lines,
+   * no staff or internal ids. Null if the number is no sale.
+   */
+  async refundable(number: string): Promise<Refundable | null> {
+    return this.db.transaction(async (tx) => {
+      const receipt = await this.findReceipt(`"number" = $1`, number, tx);
+      if (!receipt || receipt.kind !== 'sale') return null;
+      const { stornoed, perVariant, soFar } = await this.refundsOf(tx, receipt.id);
+      const before = (l: ReceiptLine) => perVariant.get(l.variantId);
+      return {
+        number: receipt.number,
+        payment: receipt.payment,
+        createdAt: receipt.createdAt,
+        lines: receipt.lines.map((l) => ({
+          variantId: l.variantId,
+          name: l.name,
+          quantity: l.quantity,
+          netRappen: lineNet(l),
+          left: l.quantity - (before(l)?.quantity ?? 0),
+          refundedRappen: before(l)?.rappen ?? 0,
+        })),
+        stornoed,
+        refunded: { totalRappen: soFar.totalRappen, payableRappen: soFar.payableRappen },
+      };
+    });
+  }
+
+  /** What earlier counter-receipts took back from a sale: per variant and in total. */
+  private async refundsOf(
+    tx: Sql,
+    receiptId: string,
+  ): Promise<{
+    stornoed: boolean;
+    any: boolean;
+    perVariant: Map<string, { quantity: number; rappen: number }>;
+    soFar: RefundedSoFar;
+  }> {
+    const rows = await tx.query<{
+      kind: ReceiptKind;
+      lines: ReceiptLine[];
+      total: number;
+      payable: number;
+      vat: VatLine[];
+    }>(`SELECT "kind", "lines", "total", "payable", "vat" FROM "receipt" WHERE "refers_to" = $1`, [
+      receiptId,
+    ]);
+    const perVariant = new Map<string, { quantity: number; rappen: number }>();
+    const vat = new Map<number, VatLine>();
+    for (const r of rows) {
+      for (const l of r.lines) {
+        const sum = perVariant.get(l.variantId) ?? { quantity: 0, rappen: 0 };
+        sum.quantity += l.quantity;
+        sum.rappen += lineNet(l);
+        perVariant.set(l.variantId, sum);
+      }
+      for (const v of r.vat) {
+        const sum = vat.get(v.rateBp) ?? { rateBp: v.rateBp, grossRappen: 0, vatRappen: 0 };
+        sum.grossRappen -= v.grossRappen;
+        sum.vatRappen -= v.vatRappen;
+        vat.set(v.rateBp, sum);
+      }
+    }
+    return {
+      stornoed: rows.some((r) => r.kind === 'storno'),
+      any: rows.length > 0,
+      perVariant,
+      // Counter-receipts are stored negative; the sums here are what went back.
+      soFar: {
+        totalRappen: -rows.reduce((sum, r) => sum + r.total, 0),
+        payableRappen: -rows.reduce((sum, r) => sum + r.payable, 0),
+        vat: [...vat.values()],
+      },
+    };
+  }
+
+  /**
+   * A counter-receipt. Storno: a whole sale of the same open session, once, before any
+   * return. Return: chosen units of any sale, at most what is left. The money goes back
+   * with the sale's payment method; cash only at the register with the cash drawer. The
+   * device generates the id: a retry returns the stored counter-receipt.
+   */
+  async refund(
+    input: {
+      id: string;
+      kind: 'storno' | 'return';
+      sessionId: string;
+      originalNumber: string;
+      /** Return only: units per variant. */
+      lines?: { variantId: string; quantity: number }[];
+      reason: string;
+      /** Amount shown to the customer (positive, before cash rounding). */
+      expectedTotalRappen: number;
+      /** What the till shows as paid out (positive, cash rounded). */
+      expectedPayableRappen?: number;
+    },
+    staffId: string,
+    deviceRegisterId: string,
+  ): Promise<Receipt> {
+    // Like sales: the session must belong to this device, also for a retry.
+    await this.db.transaction((tx) =>
+      this.assertSessionOnDevice(tx, input.sessionId, deviceRegisterId),
+    );
+    const replay = async (stored: Receipt): Promise<Receipt> => {
+      const original = await this.findReceipt(`"number" = $1`, input.originalNumber);
+      if (!isSameRefund(stored, input, original?.id)) {
+        throw new ConflictException('receipt id already used');
+      }
+      return stored;
+    };
+    const existing = await this.receiptById(input.id);
+    if (existing) return replay(existing);
+    if (!input.reason.trim()) throw new UnprocessableEntityException('a refund needs a reason');
+
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [session] = await tx.query<{
+          closed_at: Date | null;
+          cash_drawer: boolean;
+          location: string;
+        }>(
+          `SELECT s."closed_at", r."cash_drawer", r."location"
+             FROM "cash_session" s JOIN "register" r ON r."id" = s."register_id"
+            WHERE s."id" = $1 FOR SHARE OF s`,
+          [input.sessionId],
+        );
+        if (!session) throw new NotFoundException('session not found');
+        if (session.closed_at) throw new ConflictException('session is closed');
+
+        const original = await this.findReceipt(`"number" = $1`, input.originalNumber, tx);
+        if (!original || original.kind !== 'sale') throw new NotFoundException('receipt not found');
+        // One refund of a sale at a time: what is left must not be refunded twice.
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+          `zero7-pos-refund:${original.id}`,
+        ]);
+        const earlier = await this.refundsOf(tx, original.id);
+        if (earlier.stornoed) throw new ConflictException('receipt is already cancelled');
+
+        let wanted: Map<string, number>;
+        if (input.kind === 'storno') {
+          if (original.sessionId !== input.sessionId) {
+            throw new UnprocessableEntityException(
+              'only receipts of the open session can be cancelled',
+            );
+          }
+          if (earlier.any)
+            throw new ConflictException('receipt has returns; return the rest instead');
+          wanted = new Map(original.lines.map((l) => [l.variantId, l.quantity]));
+        } else {
+          wanted = quantitiesOf(input.lines ?? []);
+          if (wanted.size === 0)
+            throw new UnprocessableEntityException('a receipt needs at least one line');
+        }
+        if (original.payment === 'cash' && !session.cash_drawer) {
+          throw new UnprocessableEntityException('cash refunds only at the central register');
+        }
+
+        const lines: ReceiptLine[] = [];
+        for (const [variantId, quantity] of wanted) {
+          const line = original.lines.find((l) => l.variantId === variantId);
+          if (!line) throw new UnprocessableEntityException('article not on the receipt');
+          const before = earlier.perVariant.get(variantId) ?? { quantity: 0, rappen: 0 };
+          let amount;
+          try {
+            amount = refundAmount(
+              {
+                quantity: line.quantity,
+                netRappen: lineNet(line),
+                refundedQuantity: before.quantity,
+                refundedRappen: before.rappen,
+              },
+              quantity,
+            );
+          } catch (err) {
+            if (err instanceof DiscountError) {
+              throw new UnprocessableEntityException('more than is left to return');
+            }
+            throw err;
+          }
+          lines.push({
+            variantId,
+            sku: line.sku,
+            name: line.name,
+            quantity,
+            unitPriceRappen: line.unitPriceRappen,
+            vatRateBp: line.vatRateBp,
+            netRappen: amount,
+          });
+        }
+        const totals = refundTotals(lines, original.payment, earlier.soFar);
+        if (
+          -totals.totalRappen !== input.expectedTotalRappen ||
+          (input.expectedPayableRappen !== undefined &&
+            -totals.payableRappen !== input.expectedPayableRappen)
+        ) {
+          throw new ConflictException('refund amount has changed');
+        }
+        const receipt = await this.insertReceipt(tx, {
+          id: input.id,
+          kind: input.kind,
+          sessionId: input.sessionId,
+          payment: original.payment,
+          ...totals,
+          lines,
+          refersTo: original.id,
+          reason: input.reason.trim(),
+          createdBy: staffId,
+        });
+        await enqueue(
+          tx,
+          createEvent('pos.receipt.refunded', 'pos', {
+            receiptNumber: receipt.number,
+            originalReceiptNumber: original.number,
+            kind: input.kind,
+            sessionId: input.sessionId,
+            location: session.location as 'shop' | 'storeroom',
+            lines: eventLines(lines),
+            totalRappen: -totals.payableRappen,
+            payment: original.payment,
+          }),
+          this.env.DB_SCHEMA,
+        );
+        return receipt;
+      });
+    } catch (err) {
+      const stored = await this.receiptById(input.id);
+      if (stored) return replay(stored);
+      if (isUniqueViolation(err, 'receipt_one_storno')) {
+        throw new ConflictException('receipt is already cancelled');
+      }
+      throw err;
+    }
   }
 
   /** Closes a session with the counted cash and returns the daily closing (Z report). */
@@ -484,8 +952,14 @@ export class PosService {
       if (!session.cash_drawer && countedCashRappen !== 0) {
         throw new UnprocessableEntityException('only the central register counts cash');
       }
-      const receipts = await tx.query<{ payment: PaymentMethod; payable: number; vat: VatLine[] }>(
-        `SELECT "payment", "payable", "vat" FROM "receipt" WHERE "session_id" = $1`,
+      const receipts = await tx.query<{
+        kind: ReceiptKind;
+        payment: PaymentMethod;
+        payable: number;
+        discount: number;
+        vat: VatLine[];
+      }>(
+        `SELECT "kind", "payment", "payable", "discount", "vat" FROM "receipt" WHERE "session_id" = $1`,
         [sessionId],
       );
       const byPayment: Record<PaymentMethod, number> = { cash: 0, card: 0, twint: 0 };
@@ -512,8 +986,10 @@ export class PosService {
         registerId: session.register_id,
         openedAt: session.opened_at.toISOString(),
         closedAt: closed.closed_at.toISOString(),
-        receipts: receipts.length,
+        receipts: receipts.filter((r) => r.kind === 'sale').length,
+        refunds: receipts.filter((r) => r.kind !== 'sale').length,
         byPayment,
+        discountRappen: receipts.reduce((sum, r) => sum + r.discount, 0),
         vat: [...vatByRate.values()].sort((a, b) => b.rateBp - a.rateBp),
         openingFloatRappen: session.opening_float,
         expectedCashRappen: expected,

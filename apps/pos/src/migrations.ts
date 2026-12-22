@@ -85,5 +85,26 @@ export function migrations(schema: string): Migration[] {
           CHECK ("kind" IN ('session-opened', 'receipt', 'session-closed', 'device-paired'))`,
       ],
     },
+    {
+      // Counter-receipts (storno, return) and discounts. Adding columns with constant
+      // defaults touches no rows, so the append-only triggers stay intact.
+      id: '0003-refunds-discounts',
+      up: [
+        `ALTER TABLE "receipt" ADD COLUMN "kind" varchar(10) NOT NULL DEFAULT 'sale'
+          CHECK ("kind" IN ('sale', 'storno', 'return'))`,
+        `ALTER TABLE "receipt" ADD COLUMN "refers_to" uuid REFERENCES "receipt" ("id")`,
+        `ALTER TABLE "receipt" ADD COLUMN "reason" varchar(200)`,
+        `ALTER TABLE "receipt" ADD COLUMN "discount" integer NOT NULL DEFAULT 0`,
+        // The discount entered on the whole receipt (percent or amount), for exact retries.
+        `ALTER TABLE "receipt" ADD COLUMN "receipt_discount" jsonb`,
+        `ALTER TABLE "receipt" ADD CONSTRAINT "receipt_refund_refers"
+          CHECK (("kind" = 'sale') = ("refers_to" IS NULL))`,
+        `ALTER TABLE "receipt" ADD CONSTRAINT "receipt_refund_reason"
+          CHECK ("kind" = 'sale' OR "reason" IS NOT NULL)`,
+        // A receipt is cancelled at most once.
+        `CREATE UNIQUE INDEX "receipt_one_storno" ON "receipt" ("refers_to") WHERE "kind" = 'storno'`,
+        `CREATE INDEX "receipt_refers_to" ON "receipt" ("refers_to") WHERE "refers_to" IS NOT NULL`,
+      ],
+    },
   ];
 }
