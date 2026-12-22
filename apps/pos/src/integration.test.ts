@@ -32,7 +32,12 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
   const db = pgDb(pool);
   const pos = new PosService(
     db,
-    { DB_SCHEMA: schema, POS_DISCOUNT_LIMIT_PERCENT: 10 } as Env,
+    {
+      DB_SCHEMA: schema,
+      POS_DISCOUNT_LIMIT_PERCENT: 10,
+      STORE_LEGAL_NAME: 'zero-7 GmbH',
+      STORE_UID: 'CHE-123.456.789 MWST',
+    } as Env,
     catalog,
   );
   const creds = { cookie: 'session=x' };
@@ -44,6 +49,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       '0001-pos',
       '0002-device-binding',
       '0003-refunds-discounts',
+      '0004-receipt-copies',
     ]);
     central = (
       await pos.createRegister({ name: 'Zentrale Kasse', cashDrawer: true, location: 'shop' })
@@ -467,5 +473,77 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
     expect(report.refunds).toBe(3);
     expect(report.byPayment.cash).toBe(7490 - 2495 - 4995);
     expect((await pos.verifyJournal()).brokenAt).toBeNull();
+  });
+
+  it('prints and mails receipts of its own register only, once per request, a few per receipt', async () => {
+    const sessionId =
+      (await pos.currentSession(central))?.id ??
+      (await pos.openSession(central, 0, 'u', central)).id;
+    const sold = await pos.createReceipt(
+      {
+        id: randomUUID(),
+        sessionId,
+        payment: 'card',
+        expectedTotalRappen: 1990,
+        lines: [{ variantId: '30', quantity: 1 }],
+      },
+      'u',
+      creds,
+      central,
+    );
+    const own = { registerId: central, anyRegister: false };
+    const doc = await pos.receiptDocument(sold.number, own);
+    expect(doc?.document).toMatchObject({
+      store: { name: 'zero-7 GmbH', uid: 'CHE-123.456.789 MWST' },
+      register: 'Zentrale Kasse',
+      vat: [{ code: 'A', rateBp: 260 }],
+    });
+    // Another register's device sees nothing; store management sees every register.
+    expect(
+      await pos.receiptDocument(sold.number, { registerId: mobile, anyRegister: false }),
+    ).toBeNull();
+    expect(
+      await pos.receiptDocument(sold.number, { registerId: mobile, anyRegister: true }),
+    ).not.toBeNull();
+
+    const mail = {
+      id: randomUUID(),
+      number: sold.number,
+      to: 'kunde@example.com',
+      locale: 'de' as const,
+    };
+    await pos.emailReceipt(mail, 'u', own);
+    await pos.emailReceipt(mail, 'u', own); // retry: no second mail
+    const other = await pos.createReceipt(
+      {
+        id: randomUUID(),
+        sessionId,
+        payment: 'card',
+        expectedTotalRappen: 1990,
+        lines: [{ variantId: '30', quantity: 1 }],
+      },
+      'u',
+      creds,
+      central,
+    );
+    await expect(pos.emailReceipt({ ...mail, number: other.number }, 'u', own)).rejects.toThrow(
+      'already used',
+    );
+    await pos.emailReceipt({ ...mail, id: randomUUID() }, 'u', own);
+    await pos.emailReceipt({ ...mail, id: randomUUID() }, 'u', own);
+    await expect(pos.emailReceipt({ ...mail, id: randomUUID() }, 'u', own)).rejects.toThrow(
+      'too many e-mails',
+    );
+    await expect(
+      pos.emailReceipt({ ...mail, id: randomUUID() }, 'u', {
+        registerId: mobile,
+        anyRegister: false,
+      }),
+    ).rejects.toThrow('receipt not found');
+    const mailed = await pool.query<{ payload: Envelope<'pos.receipt.emailed'> }>(
+      `SELECT "payload" FROM "outbox_event" WHERE "payload"->>'type' = 'pos.receipt.emailed'`,
+    );
+    expect(mailed.rows).toHaveLength(3);
+    expect(mailed.rows[0]?.payload.data.receipt.number).toBe(sold.number);
   });
 });

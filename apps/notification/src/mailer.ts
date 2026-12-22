@@ -3,6 +3,35 @@ import nodemailer from 'nodemailer';
 import type { Env } from './env.js';
 import type { Mail } from './templates.js';
 
+/**
+ * The mail server refused the message for good (SMTP 5xx, e.g. an unknown address): a
+ * retry cannot help. The message holds only the code, never the server's text (which
+ * often repeats the address).
+ */
+export class PermanentMailError extends Error {
+  constructor(readonly responseCode: number) {
+    super(`mail refused permanently (SMTP ${responseCode})`);
+    this.name = 'PermanentMailError';
+  }
+}
+
+/**
+ * Only a recipient refused for good (5xx at RCPT TO, nodemailer EENVELOPE) is permanent:
+ * login, connection and session errors stay retryable, so a fixed setting still delivers.
+ * Either way the error keeps only codes, never the server's text (it often repeats the
+ * address), so retry logs carry no address.
+ */
+export function classify(err: unknown): Error {
+  const e = err as { responseCode?: unknown; code?: unknown; command?: unknown };
+  const status = typeof e.responseCode === 'number' ? e.responseCode : undefined;
+  const command = typeof e.command === 'string' ? e.command : '';
+  if (status !== undefined && status >= 500 && status < 600) {
+    if (e.code === 'EENVELOPE' || /^RCPT\b/i.test(command)) return new PermanentMailError(status);
+  }
+  const code = typeof e.code === 'string' ? e.code : 'unknown';
+  return new Error(`mail not sent (${code}${status === undefined ? '' : ` SMTP ${status}`})`);
+}
+
 /** Sends one e-mail; returns the SMTP message id, or undefined if sending is disabled. */
 export interface Mailer {
   send(mail: Mail): Promise<string | undefined>;
@@ -29,8 +58,12 @@ export function createMailer(env: Env): Mailer {
   });
   return {
     async send(mail) {
-      const info = await transport.sendMail({ from: env.EMAIL_FROM, ...mail });
-      return info.messageId;
+      try {
+        const info = await transport.sendMail({ from: env.EMAIL_FROM, ...mail });
+        return info.messageId;
+      } catch (err) {
+        throw classify(err);
+      }
     },
   };
 }

@@ -50,6 +50,61 @@ export const customer = z.object({
   locale: z.enum(['de', 'en', 'fr', 'it']).default('de'),
 });
 
+/** Signed amount in Rappen: counter-receipts (storno, return) carry negative amounts. */
+const signedRappen = z.number().int();
+
+/**
+ * A receipt as printed and sent by e-mail: everything Swiss VAT law asks of a receipt
+ * (seller with UID, date, goods, amounts, VAT rate and amount per rate), so printer and
+ * mail need no other data. Lines refer to the VAT summary by code (A, B, ...).
+ */
+export const receiptDocument = z.object({
+  store: z.object({
+    name: z.string().min(1).max(200),
+    address: z.string().max(300).optional(),
+    uid: z.string().max(40).optional(),
+    phone: z.string().max(40).optional(),
+    email: z.email().optional(),
+  }),
+  number: z.string().min(1).max(20),
+  kind: z.enum(['sale', 'storno', 'return']),
+  /** Counter-receipts: the receipt they refund. */
+  originalNumber: z.string().min(1).max(20).optional(),
+  createdAt: z.iso.datetime({ offset: true }),
+  register: z.string().max(100).optional(),
+  lines: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(200),
+        quantity,
+        unitPriceRappen: rappen,
+        /** Before and after discounts, signed like the receipt. */
+        grossRappen: signedRappen,
+        discountRappen: signedRappen,
+        netRappen: signedRappen,
+        /** Refers to the VAT summary; empty if the seller is not registered for VAT. */
+        vatCode: z.string().max(1),
+      }),
+    )
+    .min(1)
+    .max(100),
+  discountRappen: signedRappen,
+  totalRappen: signedRappen,
+  roundingRappen: signedRappen,
+  payableRappen: signedRappen,
+  payment: z.enum(['cash', 'card', 'twint']),
+  vat: z
+    .array(
+      z.object({
+        code: z.string().length(1),
+        rateBp: z.number().int().nonnegative(),
+        grossRappen: signedRappen,
+        vatRappen: signedRappen,
+      }),
+    )
+    .max(10),
+});
+
 /**
  * Every event type with its current version and payload schema. The event type
  * is also the NATS subject: `<service>.<entity>.<verb>`. A breaking payload
@@ -150,6 +205,15 @@ export const events = {
       payment: z.enum(['cash', 'card', 'twint']),
     }),
   },
+  /** The till asked to send a receipt by e-mail; the notification service sends it. */
+  'pos.receipt.emailed': {
+    version: 1,
+    data: z.object({
+      to: z.email().max(254),
+      locale: z.enum(['de', 'en', 'fr', 'it']),
+      receipt: receiptDocument,
+    }),
+  },
 } as const;
 
 export type EventType = keyof typeof events;
@@ -174,3 +238,4 @@ export function definitionOf(type: EventType): { version: number; data: z.ZodTyp
   }
   return def;
 }
+export type ReceiptDocument = z.output<typeof receiptDocument>;

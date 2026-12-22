@@ -18,3 +18,14 @@ export function vatFromGross(gross: Rappen, category: VatCategory): Rappen {
   // gross * bp / (10000 + bp), rounded half-up to whole Rappen
   return rappen(Math.round((gross * bp) / (10_000 + bp)));
 }
+
+/**
+ * Swiss company number (UID), e.g. CHE-123.456.789; with the suffix MWST, TVA or IVA (the
+ * same in German, French, Italian) when registered for VAT.
+ */
+export const SWISS_UID = /^CHE-\d{3}\.\d{3}\.\d{3}( (MWST|TVA|IVA))?$/;
+
+/** Registered for VAT: the UID carries the suffix MWST, TVA or IVA. */
+export function vatRegistered(uid: string | undefined): boolean {
+  return /\s(MWST|TVA|IVA)$/.test(uid ?? '');
+}

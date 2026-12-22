@@ -23,5 +23,14 @@ export function migrations(schema: string): Migration[] {
         ...messagingSchema(schema).up,
       ],
     },
+    {
+      id: '0002-delivery-failed',
+      up: [
+        // A recipient the mail server refuses for good (unknown address): logged, not retried.
+        `ALTER TABLE "delivery" DROP CONSTRAINT "delivery_status_check"`,
+        `ALTER TABLE "delivery" ADD CONSTRAINT "delivery_status_check"
+          CHECK ("status" IN ('sent', 'skipped', 'failed'))`,
+      ],
+    },
   ];
 }

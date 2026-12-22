@@ -28,3 +28,35 @@
     @apply outline-2 outline-offset-2 outline-accent;
   }
 }
+
+/*
+ * Receipts on 80 mm thermal paper (72 mm printable). The printed copy (#receipt-print) is
+ * a direct child of body: printing shows only it, in normal flow, as long as it needs to
+ * be; the paper size comes from the printer (roll), so no @page size.
+ */
+#receipt-print {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body {
+    height: auto;
+    background: #fff;
+  }
+  body > :not(#receipt-print) {
+    display: none !important;
+  }
+  #receipt-print {
+    display: block;
+  }
+  #receipt-print .receipt-paper {
+    width: 72mm;
+    margin: 0 4mm;
+    padding: 0;
+    box-shadow: none;
+    color: #000;
+  }
+}

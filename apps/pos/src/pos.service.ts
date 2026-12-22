@@ -7,13 +7,14 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createEvent } from '@zero7/contracts';
+import { createEvent, type ReceiptDocument } from '@zero7/contracts';
 import {
   exceedsDiscountLimit,
   refundAmount,
   truncate,
   DiscountError,
   type Discount,
+  type Locale,
 } from '@zero7/shared';
 import { enqueue, type Sql } from '@zero7/messaging';
 import type { Db } from '@zero7/service-kit';
@@ -30,6 +31,7 @@ import {
   type ReceiptLine,
   type VatLine,
 } from './receipt.js';
+import { receiptDocument, type StoreInfo } from './receipt-document.js';
 import { CATALOG, DB, ENV } from './tokens.js';
 
 export interface Register {
@@ -72,6 +74,8 @@ export interface Receipt {
   reason?: string;
   /** Sales: the discount entered on the whole receipt. */
   receiptDiscount?: Discount;
+  /** The seller as on the day of the receipt (receipts since migration 0004). */
+  store?: StoreInfo;
   createdBy: string;
   createdAt: string;
 }
@@ -158,6 +162,7 @@ interface ReceiptRow {
   refers_to: string | null;
   reason: string | null;
   receipt_discount: Discount | null;
+  store: StoreInfo | null;
   created_by: string;
   created_at: Date;
 }
@@ -178,6 +183,7 @@ function receiptOf(r: ReceiptRow): Receipt {
     ...(r.refers_to && { refersTo: r.refers_to }),
     ...(r.reason && { reason: r.reason }),
     ...(r.receipt_discount && { receiptDiscount: r.receipt_discount }),
+    ...(r.store && { store: r.store }),
     createdBy: r.created_by,
     createdAt: r.created_at.toISOString(),
   };
@@ -191,6 +197,15 @@ const isUniqueViolation = (err: unknown, constraint?: string) => {
 
 /** Per variant and receipt; keeps totals far below the integer columns. */
 const MAX_LINE_QUANTITY = 1000;
+/** Mails of one receipt: enough for a typo and a second address, not for bulk mail. */
+const MAX_EMAILS_PER_RECEIPT = 3;
+
+/** Who may see a receipt: the register of this device, or any (store management). */
+export interface ReceiptAccess {
+  registerId: string;
+  anyRegister: boolean;
+}
+
 /** CHF 100'000 per receipt. */
 const MAX_RECEIPT_RAPPEN = 10_000_000;
 
@@ -279,7 +294,17 @@ function eventLines(lines: readonly ReceiptLine[]) {
 export class PosService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(ENV) private readonly env: Pick<Env, 'DB_SCHEMA' | 'POS_DISCOUNT_LIMIT_PERCENT'>,
+    @Inject(ENV)
+    private readonly env: Pick<
+      Env,
+      | 'DB_SCHEMA'
+      | 'POS_DISCOUNT_LIMIT_PERCENT'
+      | 'STORE_LEGAL_NAME'
+      | 'STORE_ADDRESS'
+      | 'STORE_UID'
+      | 'STORE_PHONE'
+      | 'STORE_EMAIL'
+    >,
     @Inject(CATALOG) private readonly catalog: Catalog,
   ) {}
 
@@ -603,6 +628,101 @@ export class PosService {
     return this.findReceipt(`"number" = $1`, number);
   }
 
+  /**
+   * The receipt as printed and mailed (receipt-document.ts); null if there is none or it
+   * is not this register's: copies of other registers only for store management.
+   */
+  async receiptDocument(
+    number: string,
+    access: ReceiptAccess,
+    tx?: Sql,
+  ): Promise<{ id: string; document: ReceiptDocument } | null> {
+    const read = async (q: Sql) => {
+      const receipt = await this.findReceipt(`"number" = $1`, number, q);
+      if (!receipt) return null;
+      const [extra] = await q.query<{
+        original: string | null;
+        register: string;
+        register_id: string;
+      }>(
+        `SELECT o."number" AS "original", g."name" AS "register", g."id" AS "register_id"
+           FROM "cash_session" s JOIN "register" g ON g."id" = s."register_id"
+           LEFT JOIN "receipt" o ON o."id" = $2
+          WHERE s."id" = $1`,
+        [receipt.sessionId, receipt.refersTo ?? null],
+      );
+      if (!access.anyRegister && extra?.register_id !== access.registerId) return null;
+      return {
+        id: receipt.id,
+        // Receipts before migration 0004 have no snapshot: today's seller.
+        document: receiptDocument(receipt, receipt.store ?? this.store(), {
+          ...(extra?.original && { originalNumber: extra.original }),
+          ...(extra?.register && { register: extra.register }),
+        }),
+      };
+    };
+    return tx ? read(tx) : this.db.transaction(read);
+  }
+
+  /**
+   * Sends a receipt by e-mail: an event for the notification service, which renders the
+   * mail in the given language. The address is not stored here; the request is (who,
+   * when). The device's id makes a retry send once; a few mails per receipt at most.
+   */
+  async emailReceipt(
+    input: { id: string; number: string; to: string; locale: Locale },
+    staffId: string,
+    access: ReceiptAccess,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const found = await this.receiptDocument(input.number, access, tx);
+      if (!found) throw new NotFoundException('receipt not found');
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`zero7-pos-email:${found.id}`]);
+      const inserted = await tx.query(
+        `INSERT INTO "receipt_email" ("id", "receipt_id", "requested_by") VALUES ($1, $2, $3)
+         ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+        [input.id, found.id, staffId],
+      );
+      if (inserted.length === 0) {
+        // The id is known: a retry of the same receipt is done, another receipt is an error.
+        const [known] = await tx.query<{ receipt_id: string }>(
+          `SELECT "receipt_id" FROM "receipt_email" WHERE "id" = $1`,
+          [input.id],
+        );
+        if (known?.receipt_id !== found.id) {
+          throw new ConflictException('e-mail request id already used');
+        }
+        return;
+      }
+      const [count] = await tx.query<{ n: string }>(
+        `SELECT count(*) AS "n" FROM "receipt_email" WHERE "receipt_id" = $1`,
+        [found.id],
+      );
+      if (Number(count?.n ?? 0) > MAX_EMAILS_PER_RECEIPT) {
+        throw new UnprocessableEntityException('too many e-mails for this receipt');
+      }
+      await enqueue(
+        tx,
+        createEvent('pos.receipt.emailed', 'pos', {
+          to: input.to,
+          locale: input.locale,
+          receipt: found.document,
+        }),
+        this.env.DB_SCHEMA,
+      );
+    });
+  }
+
+  private store(): StoreInfo {
+    return {
+      name: this.env.STORE_LEGAL_NAME ?? 'zero-7',
+      address: this.env.STORE_ADDRESS,
+      uid: this.env.STORE_UID,
+      phone: this.env.STORE_PHONE,
+      email: this.env.STORE_EMAIL,
+    };
+  }
+
   private receiptById(id: string): Promise<Receipt | null> {
     return this.findReceipt(`"id" = $1`, id);
   }
@@ -616,7 +736,11 @@ export class PosService {
   }
 
   /** Numbers, stores and journals a receipt (sale or counter-receipt). */
-  private async insertReceipt(tx: Sql, r: Omit<Receipt, 'number' | 'createdAt'>): Promise<Receipt> {
+  private async insertReceipt(
+    tx: Sql,
+    r: Omit<Receipt, 'number' | 'createdAt' | 'store'>,
+  ): Promise<Receipt> {
+    const store = this.store();
     const year = new Date().getUTCFullYear();
     const counter = one(
       await tx.query<{ last: number }>(
@@ -631,8 +755,8 @@ export class PosService {
       await tx.query<{ created_at: Date }>(
         `INSERT INTO "receipt" ("id", "number", "kind", "session_id", "payment", "total",
            "rounding", "payable", "discount", "lines", "vat", "refers_to", "reason",
-           "receipt_discount", "created_by")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           "receipt_discount", "store", "created_by")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING "created_at"`,
         [
           r.id,
@@ -649,11 +773,12 @@ export class PosService {
           r.refersTo ?? null,
           r.reason ?? null,
           r.receiptDiscount ? JSON.stringify(r.receiptDiscount) : null,
+          JSON.stringify(store),
           r.createdBy,
         ],
       ),
     );
-    const receipt: Receipt = { ...r, number, createdAt: row.created_at.toISOString() };
+    const receipt: Receipt = { ...r, store, number, createdAt: row.created_at.toISOString() };
     await this.journal(tx, 'receipt', receipt);
     return receipt;
   }

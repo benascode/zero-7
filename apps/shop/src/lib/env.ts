@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SWISS_UID } from '@zero7/shared';
 
 /**
  * Shop settings, validated once at start (instrumentation.ts) and on first use: a wrong or
@@ -49,12 +50,7 @@ const schema = z
         .optional(),
     ),
     /** Swiss company number, e.g. CHE-123.456.789 (optional for sole proprietors). */
-    STORE_UID: optional.pipe(
-      z
-        .string()
-        .regex(/^CHE-\d{3}\.\d{3}\.\d{3}( MWST)?$/)
-        .optional(),
-    ),
+    STORE_UID: optional.pipe(z.string().regex(SWISS_UID).optional()),
     /** Person responsible for the content (imprint). */
     STORE_REPRESENTATIVE: optional.pipe(z.string().max(200).optional()),
   })

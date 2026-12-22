@@ -65,6 +65,19 @@ spec:
               valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_TLS_CA_FILE } }
             - name: NATS_USER
               value: pos
+            # Seller on receipts: the operator details of the shop.
+            - name: STORE_LEGAL_NAME
+              valueFrom:
+                { configMapKeyRef: { name: zero7-shop, key: STORE_LEGAL_NAME, optional: true } }
+            - name: STORE_ADDRESS
+              valueFrom:
+                { configMapKeyRef: { name: zero7-shop, key: STORE_ADDRESS, optional: true } }
+            - name: STORE_UID
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_UID, optional: true } }
+            - name: STORE_PHONE
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_PHONE, optional: true } }
+            - name: STORE_EMAIL
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_EMAIL, optional: true } }
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: DB_PASSWORD } }
             - name: NATS_PASSWORD

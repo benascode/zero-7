@@ -307,6 +307,12 @@ services:
       NATS_USER: pos
       NATS_PASSWORD: ${NATS_POS_PASSWORD:?set NATS_POS_PASSWORD}
       POS_DISCOUNT_LIMIT_PERCENT: ${POS_DISCOUNT_LIMIT_PERCENT:-10}
+      # Seller on receipts: the operator details of the shop.
+      STORE_LEGAL_NAME: ${STORE_LEGAL_NAME:-}
+      STORE_ADDRESS: ${STORE_ADDRESS:-}
+      STORE_UID: ${STORE_UID:-}
+      STORE_PHONE: ${STORE_PHONE:-}
+      STORE_EMAIL: ${STORE_EMAIL:-}
       OTEL_SERVICE_NAME: zero7-pos
     depends_on:
       pos-migrate: { condition: service_completed_successfully }

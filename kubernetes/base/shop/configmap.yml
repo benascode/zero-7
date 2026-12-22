@@ -16,4 +16,6 @@ data:
   STORE_EMAIL: ''
   STORE_PHONE: ''
   STORE_UID: ''
+  # Shop address on till receipts (the pos service reads the STORE_* values too).
+  STORE_ADDRESS: ''
   STORE_REPRESENTATIVE: ''

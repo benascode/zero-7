@@ -445,7 +445,8 @@ jobs:
           env_file="$RUNNER_TEMP/compose.env"
           printf '%s\n' SHOP_HOST=www.localhost API_HOST=api.localhost POS_HOST=kasse.localhost \
             ACME_EMAIL=admin@example.com EMAIL_DISABLED=true PAYMENT_DEMO=true \
-            'STORE_LEGAL_NAME=Example Store' STORE_EMAIL=shop@example.com > "$env_file"
+            'STORE_LEGAL_NAME=Example Store' STORE_EMAIL=shop@example.com \
+            'STORE_ADDRESS=Beispielweg 1, 8000 Zürich' 'STORE_UID=CHE-123.456.789 MWST' > "$env_file"
           for key in POSTGRES_ADMIN_PASSWORD DB_PASSWORD REDIS_PASSWORD COOKIE_SECRET SUPERADMIN_PASSWORD \
             S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY INVENTORY_DB_PASSWORD NOTIFICATION_DB_PASSWORD POS_DB_PASSWORD \
             NATS_COMMERCE_PASSWORD NATS_INVENTORY_PASSWORD NATS_NOTIFICATION_PASSWORD NATS_POS_PASSWORD; do

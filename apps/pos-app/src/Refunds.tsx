@@ -28,7 +28,9 @@ interface Props {
   sessionId: string;
   cashDrawer: boolean;
   onClose: () => void;
-  onDone: (text: string) => void;
+  /** The counter-receipt is done: notice text and its number (for printing). */
+  onDone: (text: string, number: string) => void;
+  onShowReceipt: (number: string) => void;
 }
 
 type Send = (request: RefundRequest, retry?: boolean) => Promise<void>;
@@ -38,7 +40,15 @@ type Send = (request: RefundRequest, retry?: boolean) => Promise<void>;
  * outcome is unknown is kept on the device (pending-refund.ts) and blocks new ones until
  * it is sent again unchanged.
  */
-export function Refunds({ mode, registerId, sessionId, cashDrawer, onClose, onDone }: Props) {
+export function Refunds({
+  mode,
+  registerId,
+  sessionId,
+  cashDrawer,
+  onClose,
+  onDone,
+  onShowReceipt,
+}: Props) {
   const { t, tr, chf } = useI18n();
   // Also one of an earlier session: the pos service confirms it on the stored session.
   const [pending, setPending] = useState<RefundRequest | null>(() => loadPendingRefund(registerId));
@@ -81,6 +91,7 @@ export function Refunds({ mode, registerId, sessionId, cashDrawer, onClose, onDo
         request.kind === 'storno'
           ? t('Storno {number}: {amount} zurück ({payment})', params)
           : t('Retoure {number}: {amount} zurück ({payment})', params),
+        done.number,
       );
     } catch (e) {
       // Only a business answer of the pos service settles it; anything else may be a proxy.
@@ -136,7 +147,7 @@ export function Refunds({ mode, registerId, sessionId, cashDrawer, onClose, onDo
             </button>
           </div>
         ) : mode === 'receipts' ? (
-          <SessionReceipts sessionId={sessionId} busy={busy} send={send} />
+          <SessionReceipts sessionId={sessionId} busy={busy} send={send} onShow={onShowReceipt} />
         ) : (
           <Return sessionId={sessionId} cashDrawer={cashDrawer} busy={busy} send={send} />
         )}
@@ -170,10 +181,12 @@ function SessionReceipts({
   sessionId,
   busy,
   send,
+  onShow,
 }: {
   sessionId: string;
   busy: boolean;
   send: Send;
+  onShow: (number: string) => void;
 }) {
   const { t, tr, chf, tag } = useI18n();
   const [receipts, setReceipts] = useState<SessionReceipt[] | null>(null);
@@ -222,6 +235,14 @@ function SessionReceipts({
                 </span>
               </span>
               <span className="tabular-nums">{chf(rappen(r.payableRappen))}</span>
+              <button
+                type="button"
+                aria-label={t('Beleg {number} anzeigen', { number: r.number })}
+                onClick={() => onShow(r.number)}
+                className="min-h-11 rounded-xl border border-line px-3"
+              >
+                {t('Beleg')}
+              </button>
               {cancellable && cancelling?.id !== r.id && (
                 <button
                   type="button"
