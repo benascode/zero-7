@@ -1,4 +1,5 @@
 import { request } from './client';
+import { msg } from '../translate';
 
 /** Signed-in person with their permissions in the default channel. */
 export interface User {
@@ -87,8 +88,8 @@ export async function login(username: string, password: string): Promise<User | 
   );
   if (data.login.__typename === 'CurrentUser') return toUser(data.login as CurrentUser);
   return data.login.__typename === 'InvalidCredentialsError'
-    ? 'Benutzername oder Passwort ist falsch'
-    : ('message' in data.login && data.login.message) || 'Anmeldung fehlgeschlagen';
+    ? msg('Benutzername oder Passwort ist falsch')
+    : ('message' in data.login && data.login.message) || msg('Anmeldung fehlgeschlagen');
 }
 
 export async function logout(): Promise<void> {

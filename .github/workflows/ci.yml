@@ -32,6 +32,8 @@ env:
   COSIGN_IMAGE: ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
   TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.13.11@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
   ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+  # Same version as @playwright/test in apps/e2e (browsers and test runner must match).
+  PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
   NATS_IMAGE: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
   GOVULNCHECK_VERSION: v1.11.0
   # zero7ctl render runs kubectl kustomize; pinned with its checksum
@@ -370,6 +372,17 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install the browser test dependencies
+        run: pnpm install --frozen-lockfile --filter @zero7/e2e
       - name: Build api
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -442,6 +455,26 @@ jobs:
         run: >-
           "$RUNNER_TEMP/zero7ctl" deploy compose --registry local --tag ci --pull missing
           --env-file "$RUNNER_TEMP/compose.env" --timeout 10m
+      - name: Test data (base data, sample stock)
+        run: |
+          docker compose -p zero7-prod exec -T api /nodejs/bin/node dist/scripts/populate.js
+          password="$(grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | cut -d= -f2-)"
+          # The API sees the channel settings of populate after about 30 s; the import waits.
+          for _ in 1 2 3 4 5 6; do
+            if ZERO7_ADMIN_PASSWORD="$password" "$RUNNER_TEMP/zero7ctl" stock import --sample \
+              --api-url https://api.localhost --connect-to 127.0.0.1:443 --insecure; then
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Browser tests (shop, till, stock app)
+        run: |
+          umask 077
+          grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | sed 's/^SUPERADMIN_PASSWORD=/ADMIN_PW=/' > "$RUNNER_TEMP/e2e.env"
+          docker run --rm --ipc=host --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
+            --env-file "$RUNNER_TEMP/e2e.env" -v "$PWD:/w" -w /w/apps/e2e "$PLAYWRIGHT_IMAGE" \
+            ./node_modules/.bin/playwright test
       - name: ZAP baseline
         run: |
           # ZAP writes its generated plan (zap.yaml) into /zap/wrk, so it gets a scratch copy of

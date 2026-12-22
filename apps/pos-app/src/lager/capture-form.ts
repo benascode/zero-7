@@ -1,4 +1,5 @@
 import { isValidGtin, parseChf } from '@zero7/shared';
+import { msg } from '../translate';
 import type { CaptureProductInput, ProductHit } from '../api/inventory';
 
 /** State of the quick capture form (specification phase 2, section 4). */
@@ -35,7 +36,10 @@ export function emptyCaptureForm(gtin: string, taxCategoryId: string): CaptureFo
 }
 
 /** Which options an existing product needs (group code «size» or «…-size»). */
-export function requiredOptions(product: ProductHit | null): { size: boolean; color: boolean } {
+export function requiredOptions(product: ProductHit | null): {
+  size: boolean;
+  color: boolean;
+} {
   const has = (kind: string) =>
     !!product?.optionGroups.some((g) => g.code === kind || g.code.endsWith(`-${kind}`));
   return { size: has('size'), color: has('color') };
@@ -61,10 +65,10 @@ export function buildCaptureInput(
   const text = (value: string) => value.trim().replace(/\s+/g, ' ');
 
   const gtin = form.gtin.trim();
-  if (gtin && !isValidGtin(gtin)) errors.gtin = 'Ungültiger Strichcode';
+  if (gtin && !isValidGtin(gtin)) errors.gtin = msg('Ungültiger Strichcode');
 
   const price = parsePrice(form.price);
-  if (price <= 0) errors.price = 'Preis in Franken, z. B. 29.90';
+  if (price <= 0) errors.price = msg('Preis in Franken, z. B. 29.90');
 
   // For another variant only the product's options count: a value from a field hidden
   // in the meantime must not be sent.
@@ -80,18 +84,19 @@ export function buildCaptureInput(
   };
 
   if (form.mode === 'existing') {
-    if (!form.product) errors.product = 'Artikel wählen';
+    if (!form.product) errors.product = msg('Artikel wählen');
     else if (!needs.size && !needs.color) {
-      errors.product =
-        'Dieser Artikel hat keine Grösse oder Farbe; bitte als neuen Artikel erfassen';
+      errors.product = msg(
+        'Dieser Artikel hat keine Grösse oder Farbe; bitte als neuen Artikel erfassen',
+      );
     }
-    if (needs.size && !size) errors.size = 'Grösse fehlt';
-    if (needs.color && !color) errors.color = 'Farbe fehlt';
+    if (needs.size && !size) errors.size = msg('Grösse fehlt');
+    if (needs.color && !color) errors.color = msg('Farbe fehlt');
     if (form.product) input.productId = form.product.id;
   } else {
     const name = text(form.name);
-    if (!name) errors.name = 'Name fehlt';
-    if (!form.categoryId) errors.categoryId = 'Kategorie wählen';
+    if (!name) errors.name = msg('Name fehlt');
+    if (!form.categoryId) errors.categoryId = msg('Kategorie wählen');
     input.name = name;
     input.categoryId = form.categoryId;
   }

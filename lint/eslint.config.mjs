@@ -18,6 +18,8 @@ export default tseslint.config(
       'apps/api/src/gql/**',
       'apps/api/static/**',
       '**/next-env.d.ts',
+      'apps/e2e/report/**',
+      'apps/e2e/results/**',
     ],
   },
   js.configs.recommended,

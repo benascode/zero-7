@@ -1,4 +1,4 @@
-import { formatChf, parseChf, rappen, roundTo5Rappen } from '@zero7/shared';
+import { parseChf, rappen, roundTo5Rappen } from '@zero7/shared';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError, errorText } from './api/client';
 import { findVariantByGtin } from './api/inventory';
@@ -17,6 +17,8 @@ import {
   type Register,
 } from './api/pos';
 import { cartReducer, cartTotal } from './cart';
+import { useI18n, type MessageKey } from './i18n';
+import { msg } from './translate';
 import {
   claimPendingSale,
   clearPendingSale,
@@ -29,7 +31,11 @@ import { useScanner } from './use-scanner';
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
 
-const PAYMENT_METHODS: ReadonlyArray<{ id: PaymentMethod; label: string; cashOnly?: true }> = [
+const PAYMENT_METHODS: ReadonlyArray<{
+  id: PaymentMethod;
+  label: MessageKey;
+  cashOnly?: true;
+}> = [
   { id: 'twint', label: 'TWINT' },
   { id: 'card', label: 'Karte' },
   { id: 'cash', label: 'Bar', cashOnly: true },
@@ -41,7 +47,7 @@ function toRappen(input: string): number {
   try {
     return parseChf(input);
   } catch {
-    throw new ApiError('Ungültiger Betrag, z. B. 200 oder 200.50', 'input');
+    throw new ApiError(msg('Ungültiger Betrag, z. B. 200 oder 200.50'), 'input');
   }
 }
 
@@ -58,6 +64,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const [lines, dispatch] = useReducer(cartReducer, restored?.lines ?? []);
   const [notice, setNotice] = useState<Notice>(null);
   const [manual, setManual] = useState('');
+  const { t, tr, chf } = useI18n();
   const [amount, setAmount] = useState('');
   // Number of running requests: several scans can overlap, payment waits for all of them.
   const [pending, setPending] = useState(0);
@@ -85,8 +92,8 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       .catch((e: unknown) => {
         if (request !== deviceRequest.current) return;
         // Only the first load is fatal; a failed check on a later visit is a notice.
-        if (registerKnown) setNotice({ kind: 'error', text: errorText(e) });
-        else setLoadError(errorText(e));
+        if (registerKnown) setNotice({ kind: 'error', text: errorText(e, tr) });
+        else setLoadError(errorText(e, tr));
       })
       .finally(() => setPending((n) => n - 1));
     return () => {
@@ -105,7 +112,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     let current = true;
     fetchRegisters()
       .then((list) => current && setRegisters(list))
-      .catch((e: unknown) => current && setNotice({ kind: 'error', text: errorText(e) }));
+      .catch((e: unknown) => current && setNotice({ kind: 'error', text: errorText(e, tr) }));
     return () => {
       current = false;
     };
@@ -118,32 +125,38 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     let current = true;
     fetchCurrentSession()
       .then((s) => current && setSessionId(s?.id ?? null))
-      .catch((e: unknown) => current && setLoadError(errorText(e)));
+      .catch((e: unknown) => current && setLoadError(errorText(e, tr)));
     return () => {
       current = false;
     };
   }, [register]);
 
-  const run = useCallback(async (action: () => Promise<void>) => {
-    setPending((n) => n + 1);
-    try {
-      await action();
-    } catch (e) {
-      setNotice({ kind: 'error', text: errorText(e) });
-    } finally {
-      setPending((n) => n - 1);
-    }
-  }, []);
+  const run = useCallback(
+    async (action: () => Promise<void>) => {
+      setPending((n) => n + 1);
+      try {
+        await action();
+      } catch (e) {
+        setNotice({ kind: 'error', text: errorText(e, tr) });
+      } finally {
+        setPending((n) => n - 1);
+      }
+    },
+    [tr],
+  );
 
   async function addByCode(code: string) {
     if (!isValidGtin(code)) {
-      setNotice({ kind: 'error', text: `Ungültiger Code ${code}` });
+      setNotice({ kind: 'error', text: t('Ungültiger Code {code}', { code }) });
       return;
     }
     await run(async () => {
       const v = await findVariantByGtin(code);
       if (!v) {
-        setNotice({ kind: 'error', text: `Unbekannter Artikel ${code}` });
+        setNotice({
+          kind: 'error',
+          text: t('Unbekannter Artikel {code}', { code }),
+        });
         return;
       }
       dispatch({
@@ -155,7 +168,10 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           unitPrice: rappen(v.priceWithTax),
         },
       });
-      setNotice({ kind: 'ok', text: `${v.product.name} hinzugefügt` });
+      setNotice({
+        kind: 'ok',
+        text: t('{name} hinzugefügt', { name: v.product.name }),
+      });
     });
   }
 
@@ -175,14 +191,19 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         if (!claimed) {
           setNotice({
             kind: 'error',
-            text: 'Eine andere Zahlung ist noch offen (anderer Tab) – dort zuerst abschliessen',
+            text: t('Eine andere Zahlung ist noch offen (anderer Tab) – dort zuerst abschliessen'),
           });
           return;
         }
         setSale(current);
         return send(current);
       })
-      .catch(() => setNotice({ kind: 'error', text: 'Zahlung konnte nicht gespeichert werden' }))
+      .catch(() =>
+        setNotice({
+          kind: 'error',
+          text: t('Zahlung konnte nicht gespeichert werden'),
+        }),
+      )
       .finally(() => setPending((n) => n - 1));
   }
 
@@ -200,23 +221,30 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         dispatch({ type: 'clear' });
         setNotice({
           kind: 'ok',
-          text: `Beleg ${receipt.number}: ${formatChf(rappen(receipt.payableRappen))} bezahlt`,
+          text: t('Beleg {number}: {amount} bezahlt', {
+            number: receipt.number,
+            amount: chf(rappen(receipt.payableRappen)),
+          }),
         });
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.kind === 'input') {
           clearPendingSale(current.id);
           setSale(null);
-          setNotice({ kind: 'error', text: errorText(e) });
+          setNotice({ kind: 'error', text: errorText(e, tr) });
         } else if (e instanceof ApiError && e.kind === 'forbidden') {
           setNotice({
             kind: 'error',
-            text: `${errorText(e)} – neu anmelden, dann Zahlung erneut senden`,
+            text: t('{error} – neu anmelden, dann Zahlung erneut senden', {
+              error: errorText(e, tr),
+            }),
           });
         } else {
           setNotice({
             kind: 'error',
-            text: `${errorText(e)} – Zahlung unklar, bitte erneut senden`,
+            text: t('{error} – Zahlung unklar, bitte erneut senden', {
+              error: errorText(e, tr),
+            }),
           });
         }
       });
@@ -232,7 +260,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             onClick={() => window.location.reload()}
             className="mt-4 min-h-12 rounded-2xl bg-ink px-6 text-cream"
           >
-            Neu laden
+            {t('Neu laden')}
           </button>
         </div>
       </div>
@@ -240,7 +268,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   }
 
   if (register === undefined) {
-    return <p className="grid h-full place-items-center text-muted">Lädt …</p>;
+    return <p className="grid h-full place-items-center text-muted">{t('Lädt …')}</p>;
   }
 
   if (register === null) {
@@ -255,15 +283,16 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           });
         }}
       >
-        <h1 className="text-xl font-semibold">Gerät als Kasse koppeln</h1>
+        <h1 className="text-xl font-semibold">{t('Gerät als Kasse koppeln')}</h1>
         <p className="text-muted">
-          Die Filialleitung erzeugt für die Kasse einen Code (15 Minuten gültig). Jedes Gerät ist
-          genau eine Kasse; Bargeld nur an der zentralen Kasse.
+          {t(
+            'Die Filialleitung erzeugt für die Kasse einen Code (15 Minuten gültig). Jedes Gerät ist genau eine Kasse; Bargeld nur an der zentralen Kasse.',
+          )}
         </p>
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="Code, z. B. ABCD-EFGH-23"
+          placeholder={t('Code, z. B. ABCD-EFGH-23')}
           autoCapitalize="characters"
           autoComplete="off"
           className="min-h-12 rounded-xl border border-line px-4 font-mono tracking-widest"
@@ -273,11 +302,13 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           disabled={busy || !code.trim()}
           className="min-h-12 rounded-xl bg-ink px-4 font-medium text-cream disabled:opacity-50"
         >
-          Koppeln
+          {t('Koppeln')}
         </button>
         {canManage && registers.length > 0 && (
           <div className="mt-4 flex flex-col gap-2">
-            <p className="text-sm text-muted">Filialleitung: dieses Gerät direkt koppeln als</p>
+            <p className="text-sm text-muted">
+              {t('Filialleitung: dieses Gerät direkt koppeln als')}
+            </p>
             {registers.map((r) => (
               <button
                 key={r.id}
@@ -293,8 +324,8 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               >
                 <span className="block font-medium">{r.name}</span>
                 <span className="block text-sm text-muted">
-                  {registerKind(r)}
-                  {r.paired && ' · ersetzt das bisher gekoppelte Gerät'}
+                  {t(registerKind(r))}
+                  {r.paired && ` · ${t('ersetzt das bisher gekoppelte Gerät')}`}
                 </span>
               </button>
             ))}
@@ -306,7 +337,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   }
 
   if (sessionId === undefined) {
-    return <p className="grid h-full place-items-center text-muted">Lädt …</p>;
+    return <p className="grid h-full place-items-center text-muted">{t('Lädt …')}</p>;
   }
 
   if (sessionId === null) {
@@ -327,25 +358,30 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           });
         }}
       >
-        <h1 className="text-xl font-semibold">{register.name} öffnen</h1>
+        <h1 className="text-xl font-semibold">{t('{name} öffnen', { name: register.name })}</h1>
         {report && (
           <div className="rounded-xl bg-white p-4 text-sm">
-            <p className="font-medium">Letzter Abschluss: {report.receipts} Belege</p>
+            <p className="font-medium">
+              {t('Letzter Abschluss: {count} Belege', {
+                count: report.receipts,
+              })}
+            </p>
             <p>
-              Bar {formatChf(rappen(report.byPayment.cash))} · Karte{' '}
-              {formatChf(rappen(report.byPayment.card))} · TWINT{' '}
-              {formatChf(rappen(report.byPayment.twint))}
+              {t('Bar')} {chf(rappen(report.byPayment.cash))} · {t('Karte')}{' '}
+              {chf(rappen(report.byPayment.card))} · TWINT {chf(rappen(report.byPayment.twint))}
             </p>
             {register.cashDrawer && (
               <p className={report.differenceRappen === 0 ? 'text-good' : 'text-bad'}>
-                Differenz {formatChf(rappen(report.differenceRappen))}
+                {t('Differenz {amount}', {
+                  amount: chf(rappen(report.differenceRappen)),
+                })}
               </p>
             )}
           </div>
         )}
         {register.cashDrawer && (
           <>
-            <label htmlFor="float">Wechselgeld in der Schublade (CHF)</label>
+            <label htmlFor="float">{t('Wechselgeld in der Schublade (CHF)')}</label>
             <input
               id="float"
               inputMode="decimal"
@@ -360,7 +396,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           disabled={busy}
           className="min-h-14 rounded-2xl bg-ink text-lg font-medium text-cream disabled:opacity-30"
         >
-          Kasse öffnen
+          {t('Kasse öffnen')}
         </button>
         {notice && <p className="text-bad">{notice.text}</p>}
       </form>
@@ -372,7 +408,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       <section className="flex min-h-0 flex-col border-r border-line">
         <header className="flex items-center justify-between border-b border-line px-6 py-4">
           <h1 className="text-xl font-semibold">
-            zero<span className="text-accent">·</span>7 Kasse
+            zero<span className="text-accent">·</span>7 {t('Kasse')}
           </h1>
           <span className="rounded-full bg-sand px-3 py-1 text-sm text-muted">{register.name}</span>
         </header>
@@ -381,8 +417,8 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           {lines.length === 0 ? (
             <div className="grid h-full place-items-center p-10 text-center text-muted">
               <div>
-                <p className="text-2xl font-medium text-ink">Bereit zum Scannen</p>
-                <p className="mt-2">Artikel scannen oder den Strichcode unten eingeben.</p>
+                <p className="text-2xl font-medium text-ink">{t('Bereit zum Scannen')}</p>
+                <p className="mt-2">{t('Artikel scannen oder den Strichcode unten eingeben.')}</p>
               </div>
             </div>
           ) : (
@@ -396,7 +432,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      aria-label={`${l.name} eins weniger`}
+                      aria-label={t('{name} eins weniger', { name: l.name })}
                       disabled={locked}
                       onClick={() => dispatch({ type: 'dec', variantId: l.variantId })}
                       className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
@@ -406,7 +442,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                     <span className="w-8 text-center text-lg tabular-nums">{l.qty}</span>
                     <button
                       type="button"
-                      aria-label={`${l.name} eins mehr`}
+                      aria-label={t('{name} eins mehr', { name: l.name })}
                       disabled={locked}
                       onClick={() => dispatch({ type: 'inc', variantId: l.variantId })}
                       className="size-12 rounded-full bg-sand text-2xl active:bg-line disabled:opacity-30"
@@ -414,9 +450,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                       +
                     </button>
                   </div>
-                  <span className="w-28 text-right text-lg tabular-nums">
-                    {formatChf(l.unitPrice)}
-                  </span>
+                  <span className="w-28 text-right text-lg tabular-nums">{chf(l.unitPrice)}</span>
                 </li>
               ))}
             </ul>
@@ -433,7 +467,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             }}
           >
             <label htmlFor="ean" className="sr-only">
-              Strichcode manuell eingeben
+              {t('Strichcode manuell eingeben')}
             </label>
             <input
               id="ean"
@@ -441,7 +475,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               autoComplete="off"
               value={manual}
               onChange={(e) => setManual(e.target.value)}
-              placeholder="Strichcode manuell eingeben"
+              placeholder={t('Strichcode manuell eingeben')}
               className="min-h-12 flex-1 rounded-xl border border-line bg-white px-4"
             />
             <button
@@ -449,7 +483,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               disabled={locked}
               className="min-h-12 rounded-xl bg-ink px-5 text-cream disabled:opacity-30"
             >
-              Hinzufügen
+              {t('Hinzufügen')}
             </button>
           </form>
         </footer>
@@ -468,17 +502,17 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
 
         <dl className="mt-auto space-y-2 text-lg">
           <div className="flex justify-between text-muted">
-            <dt>Artikel</dt>
+            <dt>{t('Artikel')}</dt>
             <dd className="tabular-nums">{lines.reduce((n, l) => n + l.qty, 0)}</dd>
           </div>
           <div className="flex justify-between text-3xl font-semibold">
-            <dt>Total</dt>
-            <dd className="tabular-nums">{formatChf(total)}</dd>
+            <dt>{t('Total')}</dt>
+            <dd className="tabular-nums">{chf(total)}</dd>
           </div>
           {register.cashDrawer && (
             <div className="flex justify-between text-sm text-muted">
-              <dt>Bar gerundet</dt>
-              <dd className="tabular-nums">{formatChf(roundTo5Rappen(total))}</dd>
+              <dt>{t('Bar gerundet')}</dt>
+              <dd className="tabular-nums">{chf(roundTo5Rappen(total))}</dd>
             </div>
           )}
         </dl>
@@ -490,7 +524,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             onClick={() => pay(sale.payment)}
             className="mt-6 min-h-16 rounded-2xl bg-bad text-lg font-medium text-cream disabled:opacity-30"
           >
-            {busy ? 'Zahlung läuft …' : 'Zahlung erneut senden'}
+            {busy ? t('Zahlung läuft …') : t('Zahlung erneut senden')}
           </button>
         )}
         <div className={`mt-6 grid grid-cols-2 gap-3 ${locked ? 'hidden' : ''}`}>
@@ -502,7 +536,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               onClick={() => pay(m.id)}
               className="min-h-16 rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-30"
             >
-              {m.label}
+              {t(m.label)}
             </button>
           ))}
         </div>
@@ -512,7 +546,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           onClick={() => dispatch({ type: 'clear' })}
           className="mt-3 min-h-12 rounded-2xl border border-line text-muted disabled:opacity-30"
         >
-          Verkauf abbrechen
+          {t('Verkauf abbrechen')}
         </button>
 
         <form
@@ -534,12 +568,12 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           {register.cashDrawer && (
             <>
               <label htmlFor="counted" className="sr-only">
-                Gezähltes Bargeld (CHF)
+                {t('Gezähltes Bargeld (CHF)')}
               </label>
               <input
                 id="counted"
                 inputMode="decimal"
-                placeholder="Gezählt CHF"
+                placeholder={t('Gezählt CHF')}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 className="min-h-12 w-32 rounded-xl border border-line px-3"
@@ -551,7 +585,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             disabled={lines.length > 0 || busy}
             className="min-h-12 flex-1 rounded-2xl border border-line text-muted disabled:opacity-30"
           >
-            Kasse schliessen
+            {t('Kasse schliessen')}
           </button>
         </form>
       </aside>

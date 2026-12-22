@@ -1,10 +1,11 @@
-import { formatChf, isValidGtin, rappen } from '@zero7/shared';
+import { isValidGtin, rappen } from '@zero7/shared';
 import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorText } from '../api/client';
 import { findVariantByGtin } from '../api/inventory';
 import { fetchReceiptLines, fetchVariantInfo, type VariantInfo } from '../api/stock';
 import { download } from '../pdf/pdf';
 import { LABELS_PER_SHEET, labelsPdf } from '../pdf/labels';
+import { useI18n } from '../i18n';
 import { useScanner } from '../use-scanner';
 import { addLabels, labelCount, MAX_LABELS, type QueuedLabel } from './label-queue';
 import { MissedScans } from './MissedScans';
@@ -20,6 +21,7 @@ interface Props {
 export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { t, tr, chf } = useI18n();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [reference, setReference] = useState('');
@@ -31,7 +33,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
   const scans = useRef<Promise<void>>(Promise.resolve());
 
   function fail(failure: unknown) {
-    setError(errorText(failure));
+    setError(errorText(failure, tr));
     if (failure instanceof ApiError && failure.kind === 'forbidden') onSessionLost();
   }
 
@@ -43,9 +45,16 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
     const { queue: next, skipped, omitted } = addLabels(latest.current, infos, copies);
     latest.current = next;
     onQueue(next);
-    if (skipped.length > 0) miss(`Ohne Strichcode: ${skipped.join(', ')}`);
-    if (omitted > 0) miss(`${omitted} Etiketten über der Grenze von ${MAX_LABELS} pro PDF`);
-    setNotice(`${infos.length - skipped.length} Artikel übernommen`);
+    if (skipped.length > 0) miss(t('Ohne Strichcode: {names}', { names: skipped.join(', ') }));
+    if (omitted > 0) {
+      miss(
+        t('{count} Etiketten über der Grenze von {max} pro PDF', {
+          count: omitted,
+          max: MAX_LABELS,
+        }),
+      );
+    }
+    setNotice(t('{count} Artikel übernommen', { count: infos.length - skipped.length }));
   }
 
   async function addCode(raw: string) {
@@ -54,21 +63,21 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
     setError(null);
     setNotice(null);
     if (!isValidGtin(gtin)) {
-      miss(`${gtin}: ungültiger Code (Länge oder Prüfziffer)`);
+      miss(t('{code}: ungültiger Code (Länge oder Prüfziffer)', { code: gtin }));
       return;
     }
     setBusy(true);
     try {
       const variant = await findVariantByGtin(gtin);
       if (!variant) {
-        miss(`${gtin}: unbekannter Code`);
+        miss(t('{code}: unbekannter Code', { code: gtin }));
         return;
       }
       const info = (await fetchVariantInfo([variant.id])).get(variant.id);
       if (info) add([info], new Map([[info.id, 1]]));
-      else miss(`${gtin}: Artikel nicht gefunden`);
+      else miss(t('{code}: Artikel nicht gefunden', { code: gtin }));
     } catch (failure) {
-      miss(`${gtin}: ${errorText(failure)}`);
+      miss(`${gtin}: ${errorText(failure, tr)}`);
       fail(failure);
     } finally {
       setBusy(false);
@@ -132,7 +141,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
         className="flex gap-2"
       >
         <label htmlFor="label-code" className="sr-only">
-          Strichcode
+          {t('Strichcode')}
         </label>
         <input
           id="label-code"
@@ -140,7 +149,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
           autoComplete="off"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="Artikel scannen oder eintippen"
+          placeholder={t('Artikel scannen oder eintippen')}
           className="min-h-14 min-w-0 flex-1 rounded-xl border border-line bg-white px-4 text-lg"
         />
         <button
@@ -148,7 +157,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
           disabled={busy}
           className="min-h-14 rounded-xl bg-ink px-5 text-cream"
         >
-          Hinzufügen
+          {t('Hinzufügen')}
         </button>
       </form>
 
@@ -162,14 +171,14 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
         className="flex gap-2"
       >
         <label htmlFor="label-receipt" className="sr-only">
-          Wareneingang
+          {t('Wareneingang')}
         </label>
         <input
           id="label-receipt"
           autoComplete="off"
           value={reference}
           onChange={(e) => setReference(e.target.value)}
-          placeholder="Alle aus Wareneingang (Referenz)"
+          placeholder={t('Alle aus Wareneingang (Referenz)')}
           className="min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-white px-4"
         />
         <button
@@ -177,7 +186,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
           disabled={busy}
           className="min-h-12 rounded-xl border border-line px-4 active:bg-sand"
         >
-          Übernehmen
+          {t('Übernehmen')}
         </button>
       </form>
 
@@ -188,7 +197,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
 
       {queue.length === 0 ? (
         <p className="px-1 text-muted">
-          Noch keine Etiketten. Artikel scannen oder einen Wareneingang übernehmen.
+          {t('Noch keine Etiketten. Artikel scannen oder einen Wareneingang übernehmen.')}
         </p>
       ) : (
         <section className="rounded-2xl border border-line bg-white">
@@ -198,12 +207,14 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{l.name}</p>
                   <p className="truncate text-sm text-muted">
-                    {[l.detail, formatChf(rappen(l.price)), l.gtin].filter(Boolean).join(' · ')}
+                    {[l.detail, chf(rappen(l.price)), l.gtin].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <button
                   type="button"
-                  aria-label={`${l.name}: ein Etikett weniger`}
+                  aria-label={t('{name}: ein Etikett weniger', {
+                    name: l.name,
+                  })}
                   onClick={() => setCopies(l.id, l.copies - 1)}
                   className="size-11 rounded-xl border border-line text-xl active:bg-sand"
                 >
@@ -212,7 +223,7 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
                 <span className="w-8 text-center tabular-nums">{l.copies}</span>
                 <button
                   type="button"
-                  aria-label={`${l.name}: ein Etikett mehr`}
+                  aria-label={t('{name}: ein Etikett mehr', { name: l.name })}
                   onClick={() => setCopies(l.id, l.copies + 1)}
                   className="size-11 rounded-xl border border-line text-xl active:bg-sand"
                 >
@@ -227,7 +238,11 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
       {queue.length > 0 && (
         <section className="space-y-3">
           <label className="flex items-center justify-between gap-3">
-            <span>Erstes freies Etikett auf dem Bogen (1–{LABELS_PER_SHEET})</span>
+            <span>
+              {t('Erstes freies Etikett auf dem Bogen (1–{max})', {
+                max: LABELS_PER_SHEET,
+              })}
+            </span>
             <input
               type="number"
               min={1}
@@ -246,7 +261,12 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
             disabled={pending > 0 || missed.length > 0}
             className="min-h-14 w-full rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-60"
           >
-            PDF erstellen ({total} Etiketten, {sheets} {sheets === 1 ? 'Bogen' : 'Bögen'})
+            {sheets === 1
+              ? t('PDF erstellen ({total} Etiketten, 1 Bogen)', { total })
+              : t('PDF erstellen ({total} Etiketten, {sheets} Bögen)', {
+                  total,
+                  sheets,
+                })}
           </button>
           <button
             type="button"
@@ -254,9 +274,11 @@ export function Labels({ active, queue, onQueue, onSessionLost }: Props) {
             disabled={pending > 0}
             className="min-h-12 w-full rounded-2xl border border-line text-muted active:bg-sand"
           >
-            Liste leeren
+            {t('Liste leeren')}
           </button>
-          <p className="text-sm text-muted">A4-Bogen 3 × 8 Etiketten à 70 × 37 mm, ohne Rand.</p>
+          <p className="text-sm text-muted">
+            {t('A4-Bogen 3 × 8 Etiketten à 70 × 37 mm, ohne Rand.')}
+          </p>
         </section>
       )}
     </div>

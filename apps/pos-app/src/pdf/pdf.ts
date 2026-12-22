@@ -43,6 +43,9 @@ const WIN_ANSI = new Map<string, number>([
   ['•', 0x95],
   ['–', 0x96],
   ['—', 0x97],
+  // Narrow and thin spaces (fr-CH digit groups) as non-breaking space.
+  ['\u202F', 0xa0],
+  ['\u2009', 0xa0],
 ]);
 
 /** The text as WinAnsi bytes (one char code per byte); characters outside it become '?'. */
@@ -68,6 +71,7 @@ function charWidth(code: number, bold: boolean): number {
     if (base >= 32 && base <= 126) return table[base - 32]!;
   }
   if (code === 0xdf) return 611; // ß
+  if (code === 0xa0) return table[0]!; // non-breaking space: as wide as a space
   return 556;
 }
 

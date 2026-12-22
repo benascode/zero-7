@@ -2,6 +2,8 @@
  * Access to the admin API (GraphQL). Sign-in uses an httpOnly cookie: scripts can never read the
  * token. JSON requests trigger a CORS preflight and so satisfy the API's CSRF protection.
  */
+import { german, msg, type Translate } from '../translate';
+
 const API_URL: string = import.meta.env.VITE_ADMIN_API_URL ?? '/admin-api';
 
 export type ApiErrorKind =
@@ -10,10 +12,15 @@ export type ApiErrorKind =
   | 'input' // business error, the message is meant for display
   | 'server';
 
+/**
+ * The message is the German text, translated for display (i18n.tsx); `params` fill its
+ * `{name}` placeholders.
+ */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly kind: ApiErrorKind,
+    readonly params?: Record<string, string | number>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -31,19 +38,21 @@ export function parseResponse<T>(status: number, body: GraphQLBody<T> | undefine
   if (error) {
     const code = error.extensions?.code;
     if (code === 'FORBIDDEN' || code === 'UNAUTHORIZED') {
-      throw new ApiError('Nicht angemeldet oder keine Berechtigung', 'forbidden');
+      throw new ApiError(msg('Nicht angemeldet oder keine Berechtigung'), 'forbidden');
     }
     // Business errors (e.g. «Strichcode bereits vergeben») and schema input errors
     if (code === 'USER_INPUT_ERROR' || code === 'BAD_USER_INPUT' || code === 'C_USER_INPUT_ERROR') {
       throw new ApiError(error.message, 'input');
     }
-    throw new ApiError(error.message || 'Fehler auf dem Server', 'server');
+    throw new ApiError(error.message || msg('Fehler auf dem Server'), 'server');
   }
   if (status === 401 || status === 403) {
-    throw new ApiError('Nicht angemeldet oder keine Berechtigung', 'forbidden');
+    throw new ApiError(msg('Nicht angemeldet oder keine Berechtigung'), 'forbidden');
   }
   if (status < 200 || status >= 300 || !body || body.data === null || body.data === undefined) {
-    throw new ApiError(`Fehler auf dem Server (${status})`, 'server');
+    throw new ApiError(msg('Fehler auf dem Server ({status})'), 'server', {
+      status,
+    });
   }
   return body.data;
 }
@@ -60,12 +69,14 @@ export async function request<T>(query: string, variables?: Record<string, unkno
     });
     body = (await response.json().catch(() => undefined)) as GraphQLBody<T> | undefined;
   } catch {
-    throw new ApiError('Keine Verbindung zum Server', 'network');
+    throw new ApiError(msg('Keine Verbindung zum Server'), 'network');
   }
   return parseResponse(response.status, body);
 }
 
-/** Message for display, also for unexpected errors. */
-export function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Unerwarteter Fehler';
+/** Message for display, also for unexpected errors; `tr` translates it (useI18n). */
+export function errorText(error: unknown, tr: Translate = german): string {
+  return error instanceof ApiError
+    ? tr(error.message, error.params)
+    : tr(msg('Unerwarteter Fehler'));
 }

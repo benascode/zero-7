@@ -1,8 +1,9 @@
-import { formatChf, isValidGtin, rappen } from '@zero7/shared';
+import { isValidGtin, rappen } from '@zero7/shared';
 import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorText } from '../api/client';
 import { findVariantByGtin, type User, type Variant } from '../api/inventory';
 import { fetchVariantInfo } from '../api/stock';
+import { useI18n, type MessageKey } from '../i18n';
 import { useScanner } from '../use-scanner';
 import { CaptureForm } from './CaptureForm';
 import { addLabels, labelCount, type QueuedLabel } from './label-queue';
@@ -10,7 +11,7 @@ import { Labels } from './Labels';
 import { Stocktakes } from './Stocktakes';
 
 type Section = 'scan' | 'labels' | 'stocktake';
-const SECTIONS: { id: Section; label: string }[] = [
+const SECTIONS: { id: Section; label: MessageKey }[] = [
   { id: 'scan', label: 'Scannen' },
   { id: 'labels', label: 'Etiketten' },
   { id: 'stocktake', label: 'Inventur' },
@@ -38,6 +39,7 @@ interface Props {
  */
 export function Lager({ active, user, onSessionLost }: Props) {
   const [section, setSection] = useState<Section>('scan');
+  const { t } = useI18n();
   const [labels, setLabels] = useState<QueuedLabel[]>([]);
   // The newest list for additions that finish after an await (scan section).
   const latestLabels = useRef(labels);
@@ -48,7 +50,7 @@ export function Lager({ active, user, onSessionLost }: Props) {
   const sections = SECTIONS.filter((s) => s.id !== 'stocktake' || canCount);
   return (
     <main className="flex h-full flex-col">
-      <nav className="flex gap-1 border-b border-line px-4 py-2" aria-label="Lager">
+      <nav className="flex gap-1 border-b border-line px-4 py-2" aria-label={t('Lager')}>
         {sections.map((s) => (
           <button
             key={s.id}
@@ -57,7 +59,7 @@ export function Lager({ active, user, onSessionLost }: Props) {
             onClick={() => setSection(s.id)}
             className={`min-h-11 flex-1 rounded-xl px-3 font-medium ${section === s.id ? 'bg-sand text-ink' : 'text-muted active:bg-sand'}`}
           >
-            {s.label}
+            {t(s.label)}
             {s.id === 'labels' && labels.length > 0 ? ` (${labelCount(labels)})` : ''}
           </button>
         ))}
@@ -108,6 +110,7 @@ function ScanSection({
   const [state, setState] = useState<State>({ kind: 'idle' });
   const [manual, setManual] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { t, tr } = useI18n();
   const canCapture = user.permissions.includes('CaptureProduct');
   // Only the latest lookup may change the display: responses can arrive out of order
   const latestSearch = useRef(0);
@@ -118,7 +121,11 @@ function ScanSection({
     setError(null);
     if (!isValidGtin(code)) {
       setState({ kind: 'idle' });
-      setError(`Ungültiger Code ${code}: Länge oder Prüfziffer stimmt nicht`);
+      setError(
+        t('Ungültiger Code {code}: Länge oder Prüfziffer stimmt nicht', {
+          code,
+        }),
+      );
       return;
     }
     const search = ++latestSearch.current;
@@ -130,7 +137,7 @@ function ScanSection({
     } catch (failure) {
       if (search !== latestSearch.current) return;
       setState({ kind: 'idle' });
-      setError(errorText(failure));
+      setError(errorText(failure, tr));
       if (failure instanceof ApiError && failure.kind === 'forbidden') onSessionLost();
     }
   }
@@ -159,7 +166,7 @@ function ScanSection({
         {state.kind !== 'capture' && (
           <form onSubmit={submit} className="flex gap-2">
             <label htmlFor="code" className="sr-only">
-              Strichcode
+              {t('Strichcode')}
             </label>
             <input
               id="code"
@@ -167,23 +174,25 @@ function ScanSection({
               autoComplete="off"
               value={manual}
               onChange={(e) => setManual(e.target.value)}
-              placeholder="Strichcode scannen oder eintippen"
+              placeholder={t('Strichcode scannen oder eintippen')}
               className="min-h-14 min-w-0 flex-1 rounded-xl border border-line bg-white px-4 text-lg"
             />
             <button type="submit" className="min-h-14 rounded-xl bg-ink px-5 text-cream">
-              Suchen
+              {t('Suchen')}
             </button>
           </form>
         )}
 
         <div role="status" aria-live="polite">
           {error && <p className="rounded-xl bg-bad/10 px-4 py-3 text-bad">{error}</p>}
-          {state.kind === 'searching' && <p className="px-1 text-muted">Suche {state.code} …</p>}
+          {state.kind === 'searching' && (
+            <p className="px-1 text-muted">{t('Suche {code} …', { code: state.code })}</p>
+          )}
         </div>
 
         {state.kind === 'idle' && !error && (
           <p className="px-1 text-muted">
-            Artikel scannen, um Bestand zu sehen oder ihn neu zu erfassen.
+            {t('Artikel scannen, um Bestand zu sehen oder ihn neu zu erfassen.')}
           </p>
         )}
 
@@ -195,7 +204,7 @@ function ScanSection({
               try {
                 return await onLabel(state.variant);
               } catch (failure) {
-                setError(errorText(failure));
+                setError(errorText(failure, tr));
                 if (failure instanceof ApiError && failure.kind === 'forbidden') onSessionLost();
                 return null;
               }
@@ -205,7 +214,7 @@ function ScanSection({
 
         {state.kind === 'unknown' && (
           <section className="rounded-2xl border border-line bg-white p-4">
-            <h2 className="text-lg font-semibold">Unbekannter Code</h2>
+            <h2 className="text-lg font-semibold">{t('Unbekannter Code')}</h2>
             <p className="mt-1 tabular-nums text-muted">{state.code}</p>
             {canCapture ? (
               <button
@@ -213,10 +222,10 @@ function ScanSection({
                 onClick={() => startCapture(state.code)}
                 className="mt-4 min-h-14 w-full rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80"
               >
-                Artikel erfassen
+                {t('Artikel erfassen')}
               </button>
             ) : (
-              <p className="mt-3 text-muted">Für die Erfassung fehlt die Berechtigung.</p>
+              <p className="mt-3 text-muted">{t('Für die Erfassung fehlt die Berechtigung.')}</p>
             )}
           </section>
         )}
@@ -236,7 +245,7 @@ function ScanSection({
             onClick={() => startCapture('')}
             className="min-h-12 w-full rounded-2xl border border-line text-muted active:bg-sand"
           >
-            Artikel ohne Strichcode erfassen
+            {t('Artikel ohne Strichcode erfassen')}
           </button>
         )}
       </div>
@@ -256,29 +265,30 @@ function VariantCard({
 }) {
   const total = variant.stockLevels.reduce((sum, level) => sum + level.stockOnHand, 0);
   const [labelled, setLabelled] = useState<number | null>(null);
+  const { t, tr, chf } = useI18n();
   return (
     <section className="rounded-2xl border border-line bg-white p-4">
       {justCaptured && (
         <p className="mb-3 rounded-xl bg-good/10 px-4 py-3 text-good">
-          Als Entwurf erfasst: an der Kasse verkaufbar, im Onlineshop erst nach der Freigabe.
+          {t('Als Entwurf erfasst: an der Kasse verkaufbar, im Onlineshop erst nach der Freigabe.')}
         </p>
       )}
       <h2 className="text-xl font-semibold">{variant.name}</h2>
-      <p className="mt-1 text-2xl tabular-nums">{formatChf(rappen(variant.priceWithTax))}</p>
+      <p className="mt-1 text-2xl tabular-nums">{chf(rappen(variant.priceWithTax))}</p>
       <p className="mt-1 text-sm tabular-nums text-muted">
-        Strichcode {variant.customFields.gtin ?? '–'}
+        {t('Strichcode')} {variant.customFields.gtin ?? '–'}
       </p>
       <dl className="mt-4 divide-y divide-line border-t border-line">
         {variant.stockLevels.map((level) => (
           <div key={level.stockLocation.id} className="flex justify-between py-3 text-lg">
-            <dt>{level.stockLocation.name}</dt>
+            <dt>{tr(level.stockLocation.name)}</dt>
             <dd className={`tabular-nums ${level.stockOnHand < 0 ? 'text-bad' : ''}`}>
               {level.stockOnHand}
             </dd>
           </div>
         ))}
         <div className="flex justify-between py-3 text-lg font-semibold">
-          <dt>Gesamt</dt>
+          <dt>{t('Gesamt')}</dt>
           <dd className="tabular-nums">{total}</dd>
         </div>
       </dl>
@@ -288,7 +298,9 @@ function VariantCard({
           onClick={() => void onLabel().then(setLabelled)}
           className="mt-3 min-h-12 w-full rounded-2xl border border-line active:bg-sand"
         >
-          {labelled === null ? 'Etikett drucken' : `Auf der Etikettenliste (${labelled})`}
+          {labelled === null
+            ? t('Etikett drucken')
+            : t('Auf der Etikettenliste ({count})', { count: labelled })}
         </button>
       )}
     </section>

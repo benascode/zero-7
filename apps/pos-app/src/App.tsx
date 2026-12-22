@@ -3,13 +3,15 @@ import { cameraAvailable } from './camera';
 import { CameraScanner } from './CameraScanner';
 import { Kasse } from './Kasse';
 import { Kassen } from './Kassen';
+import { useI18n, type MessageKey } from './i18n';
+import { LanguageSelect } from './LanguageSelect';
 import { Lager } from './lager/Lager';
 import { Login } from './Login';
 import { useSession } from './use-session';
 
 type View = 'kasse' | 'lager' | 'kassen';
 
-const VIEWS: Array<{ id: View; label: string; manage?: boolean }> = [
+const VIEWS: Array<{ id: View; label: MessageKey; manage?: boolean }> = [
   { id: 'kasse', label: 'Kasse' },
   { id: 'lager', label: 'Lager' },
   // Store management only: registers and pairing codes.
@@ -24,9 +26,10 @@ export function App() {
   const [view, setView] = useState<View>(initialView);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [camera, setCamera] = useState(false);
+  const { t } = useI18n();
 
   if (session.status === 'loading') {
-    return <p className="grid h-full place-items-center text-muted">Lädt …</p>;
+    return <p className="grid h-full place-items-center text-muted">{t('Lädt …')}</p>;
   }
   if (session.status === 'anonymous') {
     return <Login error={session.error} onLogin={login} />;
@@ -38,7 +41,7 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <nav className="flex items-center gap-2 border-b border-line bg-white px-3 py-2">
+      <nav className="flex flex-wrap items-center gap-2 border-b border-line bg-white px-3 py-2">
         {VIEWS.filter((v) => !v.manage || canManage).map((v) => (
           <button
             key={v.id}
@@ -47,26 +50,32 @@ export function App() {
             onClick={() => setView(v.id)}
             className={`min-h-11 rounded-xl px-4 font-medium ${shown === v.id ? 'bg-ink text-cream' : 'text-muted active:bg-sand'}`}
           >
-            {v.label}
+            {t(v.label)}
           </button>
         ))}
-        <span className="ml-auto truncate text-sm text-muted">{session.user.identifier}</span>
-        {cameraAvailable() && (
+        {/* Tools wrap to a second line on narrow phones instead of leaving the screen. */}
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          <span className="max-w-24 truncate text-sm text-muted sm:max-w-48">
+            {session.user.identifier}
+          </span>
+          <LanguageSelect />
+          {cameraAvailable() && (
+            <button
+              type="button"
+              onClick={() => setCamera(true)}
+              className="min-h-11 rounded-xl border border-line px-3 text-sm active:bg-sand"
+            >
+              {t('Kamera')}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setCamera(true)}
+            onClick={() => void logout().then(setLogoutError)}
             className="min-h-11 rounded-xl border border-line px-3 text-sm active:bg-sand"
           >
-            Kamera
+            {t('Abmelden')}
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => void logout().then(setLogoutError)}
-          className="min-h-11 rounded-xl border border-line px-3 text-sm active:bg-sand"
-        >
-          Abmelden
-        </button>
+        </div>
       </nav>
       {camera && <CameraScanner onClose={() => setCamera(false)} />}
       {logoutError && (

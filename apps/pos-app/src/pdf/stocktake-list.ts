@@ -1,5 +1,6 @@
 import { formatChf, rappen } from '@zero7/shared';
 import type { Stocktake, StocktakeLine } from '../api/stock';
+import { german, msg, type MessageKey, type Translate } from '../translate';
 import { A4, PdfDocument, fitText, type PdfPage } from './pdf';
 
 /**
@@ -13,7 +14,7 @@ export interface VariantName {
   detail: string;
 }
 
-export function locationLabel(location: StocktakeLine['location']): string {
+export function locationLabel(location: StocktakeLine['location']): 'Laden' | 'Lager' {
   return location === 'shop' ? 'Laden' : 'Lager';
 }
 
@@ -32,11 +33,17 @@ export interface LocationTotal {
   withoutCost: number;
 }
 
-export function listRows(s: Stocktake, names: Map<string, VariantName>): ListRow[] {
+export function listRows(
+  s: Stocktake,
+  names: Map<string, VariantName>,
+  tr: Translate = german,
+): ListRow[] {
   return s.lines
     .map((line) => {
       const n = names.get(line.variantId);
-      const name = n ? [n.name, n.detail].filter(Boolean).join(' · ') : '(unbekannter Artikel)';
+      const name = n
+        ? [n.name, n.detail].filter(Boolean).join(' · ')
+        : tr(msg('(unbekannter Artikel)'));
       const stockValue =
         line.counted === null || line.averageCost === null ? null : line.counted * line.averageCost;
       return { line, name, stockValue };
@@ -73,24 +80,27 @@ export function showsValues(s: Stocktake): boolean {
   return s.lines.some((l) => l.averageCost !== null);
 }
 
-function title(s: Stocktake): string {
-  const kind = s.kind === 'full' ? 'Vollinventur' : 'Teilinventur';
+function title(s: Stocktake, tr: Translate): string {
+  const kind = s.kind === 'full' ? tr(msg('Vollinventur')) : tr(msg('Teilinventur'));
   return `${kind} ${s.reference}`;
 }
 
-function when(s: Stocktake): string {
+function when(s: Stocktake, tr: Translate, tag: string): string {
   const fmt = (iso: string) =>
-    new Date(iso).toLocaleString('de-CH', {
+    new Date(iso).toLocaleString(tag, {
       dateStyle: 'medium',
       timeStyle: 'short',
       timeZone: 'Europe/Zurich',
     });
-  if (s.status === 'closed' && s.closedAt) return `abgeschlossen ${fmt(s.closedAt)}`;
-  if (s.status === 'cancelled') return 'abgebrochen';
-  return `offen seit ${fmt(s.openedAt)} (Zwischenstand)`;
+  if (s.status === 'closed' && s.closedAt) {
+    return tr(msg('abgeschlossen {date}'), { date: fmt(s.closedAt) });
+  }
+  if (s.status === 'cancelled') return tr(msg('abgebrochen'));
+  return tr(msg('offen seit {date} (Zwischenstand)'), {
+    date: fmt(s.openedAt),
+  });
 }
 
-const chf = (r: number) => formatChf(rappen(r));
 const qty = (n: number | null) => (n === null ? '–' : String(n));
 const signed = (n: number | null) => (n === null ? '–' : n > 0 ? `+${n}` : String(n));
 
@@ -107,27 +117,51 @@ const COLS = {
   value: A4.width - M,
 };
 
-export function stocktakePdf(s: Stocktake, names: Map<string, VariantName>): Uint8Array {
-  const doc = new PdfDocument(title(s));
-  const rows = listRows(s, names);
+/** Column headings: drawn from `from` (left) or up to `to` (right); must fit in between. */
+export const HEADINGS: ReadonlyArray<{
+  text: MessageKey;
+  from: number;
+  to: number;
+  align: 'left' | 'right';
+  values?: true;
+}> = [
+  { text: 'Code', from: COLS.code, to: COLS.name - 2, align: 'left' },
+  { text: 'Artikel', from: COLS.name, to: COLS.place - 2, align: 'left' },
+  { text: 'Ort', from: COLS.place, to: COLS.expected - 11, align: 'left' },
+  { text: 'Soll', from: COLS.expected - 10, to: COLS.expected, align: 'right' },
+  { text: 'Ist', from: COLS.counted - 11, to: COLS.counted, align: 'right' },
+  { text: 'Diff.', from: COLS.diff - 11, to: COLS.diff, align: 'right' },
+  { text: 'Ø EP', from: COLS.cost - 17, to: COLS.cost, align: 'right', values: true },
+  { text: 'Lagerwert', from: COLS.cost + 1, to: COLS.value, align: 'right', values: true },
+];
+export const HEADING_SIZE = 8;
+
+/** The list as A4 PDF; texts in the language of `tr`, dates and amounts per `tag`. */
+export function stocktakePdf(
+  s: Stocktake,
+  names: Map<string, VariantName>,
+  tr: Translate = german,
+  tag = 'de-CH',
+): Uint8Array {
+  const chf = (r: number) => formatChf(rappen(r), tag);
+  const place = (l: StocktakeLine['location']) => tr(locationLabel(l));
+  const doc = new PdfDocument(title(s, tr));
+  const rows = listRows(s, names, tr);
   const values = showsValues(s);
   let page!: PdfPage;
   let y = 0;
   const header = () => {
     page = doc.addPage();
-    page.text(M, 16, title(s), { size: 13, bold: true });
-    page.text(M, 21.5, when(s), { size: 9 });
+    page.text(M, 16, title(s, tr), { size: 13, bold: true });
+    page.text(M, 21.5, when(s, tr, tag), { size: 9 });
     y = 30;
-    const h = { size: 8, bold: true } as const;
-    page.text(COLS.code, y, 'Code', h);
-    page.text(COLS.name, y, 'Artikel', h);
-    page.text(COLS.place, y, 'Ort', h);
-    page.text(COLS.expected, y, 'Soll', { ...h, align: 'right' });
-    page.text(COLS.counted, y, 'Ist', { ...h, align: 'right' });
-    page.text(COLS.diff, y, 'Diff.', { ...h, align: 'right' });
-    if (values) {
-      page.text(COLS.cost, y, 'Ø EP', { ...h, align: 'right' });
-      page.text(COLS.value, y, 'Lagerwert', { ...h, align: 'right' });
+    for (const h of HEADINGS) {
+      if (h.values && !values) continue;
+      page.text(h.align === 'left' ? h.from : h.to, y, tr(h.text), {
+        size: HEADING_SIZE,
+        bold: true,
+        align: h.align,
+      });
     }
     page.rule(M, y + 1.5, A4.width - 2 * M);
     y += ROW + 1;
@@ -141,15 +175,20 @@ export function stocktakePdf(s: Stocktake, names: Map<string, VariantName>): Uin
     const t = { size: 8 } as const;
     page.text(COLS.code, y, fitText(line.sku, 28, 8), t);
     page.text(COLS.name, y, fitText(name, COLS.place - COLS.name - 2, 8), t);
-    page.text(COLS.place, y, locationLabel(line.location), t);
+    page.text(COLS.place, y, place(line.location), t);
     page.text(COLS.expected, y, qty(line.expected), { ...t, align: 'right' });
     page.text(COLS.counted, y, qty(line.counted), { ...t, align: 'right' });
     page.text(COLS.diff, y, signed(line.difference), { ...t, align: 'right' });
     if (values) {
-      page.text(COLS.cost, y, line.averageCost === null ? 'kein EP *' : chf(line.averageCost), {
-        ...t,
-        align: 'right',
-      });
+      page.text(
+        COLS.cost,
+        y,
+        line.averageCost === null ? `${tr(msg('kein EP'))} *` : chf(line.averageCost),
+        {
+          ...t,
+          align: 'right',
+        },
+      );
       page.text(COLS.value, y, stockValue === null ? '–' : chf(stockValue), {
         ...t,
         align: 'right',
@@ -161,14 +200,31 @@ export function stocktakePdf(s: Stocktake, names: Map<string, VariantName>): Uin
   page.rule(M, y - 2.5, A4.width - 2 * M);
   y += 2;
   for (const t of totals(rows)) {
-    page.text(COLS.name, y, `Total ${locationLabel(t.location)}`, { size: 8.5, bold: true });
-    page.text(COLS.counted, y, String(t.counted), { size: 8.5, bold: true, align: 'right' });
+    page.text(COLS.name, y, tr(msg('Total {place}'), { place: place(t.location) }), {
+      size: 8.5,
+      bold: true,
+    });
+    page.text(COLS.counted, y, String(t.counted), {
+      size: 8.5,
+      bold: true,
+      align: 'right',
+    });
     if (values) {
       page.text(COLS.value, y, chf(t.stockValue), { size: 8.5, bold: true, align: 'right' });
       y += ROW;
-      page.text(COLS.name, y, `Differenzwert ${chf(t.differenceValue)}`, { size: 8 });
+      page.text(
+        COLS.name,
+        y,
+        tr(msg('Differenzwert {amount}'), { amount: chf(t.differenceValue) }),
+        {
+          size: 8,
+        },
+      );
       if (t.withoutCost > 0) {
-        page.text(COLS.place, y, `${t.withoutCost} Artikel ohne Einkaufspreis *`, { size: 8 });
+        const text = tr(msg('{count} Artikel ohne Einkaufspreis'), {
+          count: t.withoutCost,
+        });
+        page.text(COLS.place, y, `${text} *`, { size: 8 });
       }
     }
     y += ROW + 1;
@@ -177,12 +233,20 @@ export function stocktakePdf(s: Stocktake, names: Map<string, VariantName>): Uin
     page.text(
       M,
       y + 2,
-      '* ohne Einkaufspreis: nicht im Lagerwert enthalten. Einkaufspreise ohne MWST.',
+      `* ${tr(msg('ohne Einkaufspreis: nicht im Lagerwert enthalten. Einkaufspreise ohne MWST.'))}`,
       { size: 7 },
     );
   }
   doc.forEachPage((p, i, n) =>
-    p.text(A4.width - M, A4.height - 8, `Seite ${i + 1} von ${n}`, { size: 7, align: 'right' }),
+    p.text(
+      A4.width - M,
+      A4.height - 8,
+      tr(msg('Seite {page} von {pages}'), { page: i + 1, pages: n }),
+      {
+        size: 7,
+        align: 'right',
+      },
+    ),
   );
   return doc.toBytes();
 }

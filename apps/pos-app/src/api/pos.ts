@@ -1,4 +1,5 @@
 import { ApiError } from './client';
+import { msg } from '../translate';
 
 /** Pos service (ADR-0008) under the till's own origin: same-origin session cookie, no CORS. */
 const POS_URL: string = import.meta.env.VITE_POS_API_URL ?? '/pos';
@@ -34,19 +35,22 @@ export interface ClosingReport {
 
 /** Business messages of the pos service, shown in German at the till. */
 const MESSAGES: ReadonlyMap<string, string> = new Map([
-  ['cash is only accepted at the central register', 'Bargeld nur an der zentralen Kasse'],
-  ['register already has an open session', 'Diese Kasse ist bereits geöffnet'],
-  ['session is closed', 'Die Kasse ist geschlossen'],
-  ['session is already closed', 'Die Kasse ist bereits geschlossen'],
-  ['only the central register has a cash float', 'Wechselgeld nur an der zentralen Kasse'],
-  ['only the central register counts cash', 'Bargeld wird nur an der zentralen Kasse gezählt'],
-  ['there is already a central register', 'Es gibt bereits eine zentrale Kasse'],
-  ['register name already exists', 'Diesen Namen gibt es schon'],
-  ['prices have changed', 'Preise haben sich geändert – Verkauf abbrechen und neu scannen'],
-  ['receipt id already used', 'Dieser Verkauf wurde bereits anders gebucht'],
-  ['quantity too high', 'Menge zu gross'],
-  ['receipt total too high', 'Betrag zu gross'],
-  ['pairing code invalid or expired', 'Code ungültig oder abgelaufen – neuen Code anfordern'],
+  ['cash is only accepted at the central register', msg('Bargeld nur an der zentralen Kasse')],
+  ['register already has an open session', msg('Diese Kasse ist bereits geöffnet')],
+  ['session is closed', msg('Die Kasse ist geschlossen')],
+  ['session is already closed', msg('Die Kasse ist bereits geschlossen')],
+  ['only the central register has a cash float', msg('Wechselgeld nur an der zentralen Kasse')],
+  ['only the central register counts cash', msg('Bargeld wird nur an der zentralen Kasse gezählt')],
+  ['there is already a central register', msg('Es gibt bereits eine zentrale Kasse')],
+  ['register name already exists', msg('Diesen Namen gibt es schon')],
+  ['prices have changed', msg('Preise haben sich geändert – Verkauf abbrechen und neu scannen')],
+  ['receipt id already used', msg('Dieser Verkauf wurde bereits anders gebucht')],
+  ['quantity too high', msg('Menge zu gross')],
+  ['receipt total too high', msg('Betrag zu gross')],
+  ['pairing code invalid or expired', msg('Code ungültig oder abgelaufen – neuen Code anfordern')],
+  ['invalid input', msg('Ungültige Eingabe')],
+  ['session not found', msg('Kassensitzung nicht gefunden – neu laden')],
+  ['register not found', msg('Kasse nicht gefunden')],
 ]);
 
 /** Maps an HTTP answer of the pos service to data or an ApiError (testable without fetch). */
@@ -65,10 +69,10 @@ export function parseServiceResponse<T>(
 ): T {
   const message = (body as { message?: unknown } | null | undefined)?.message;
   if (status === 403 && typeof message === 'string' && DEVICE_MESSAGES.has(message)) {
-    throw new ApiError('Dieses Gerät ist nicht mit dieser Kasse gekoppelt', 'forbidden');
+    throw new ApiError(msg('Dieses Gerät ist nicht mit dieser Kasse gekoppelt'), 'forbidden');
   }
   if (status === 401 || status === 403) {
-    throw new ApiError('Nicht angemeldet oder keine Berechtigung', 'forbidden');
+    throw new ApiError(msg('Nicht angemeldet oder keine Berechtigung'), 'forbidden');
   }
   // A rejection only with the service's own JSON answer: an empty or HTML answer (proxy)
   // is ambiguous, so a sent payment stays pending.
@@ -77,11 +81,13 @@ export function parseServiceResponse<T>(
     typeof message === 'string'
   ) {
     const text =
-      messages.get(message) ?? message.replace(/^unknown variant .*/, 'Artikel unbekannt');
+      messages.get(message) ?? message.replace(/^unknown variant .*/, msg('Artikel unbekannt'));
     throw new ApiError(text, 'input');
   }
   if (status < 200 || status >= 300) {
-    throw new ApiError(`Fehler auf dem Server (${status})`, 'server');
+    throw new ApiError(msg('Fehler auf dem Server ({status})'), 'server', {
+      status,
+    });
   }
   return body as T;
 }
@@ -98,7 +104,7 @@ async function call<T>(path: string, init?: { method: string; body: unknown }): 
     });
     body = response.status === 204 ? null : await response.json().catch(() => undefined);
   } catch {
-    throw new ApiError('Keine Verbindung zum Server', 'network');
+    throw new ApiError(msg('Keine Verbindung zum Server'), 'network');
   }
   return parsePosResponse<T>(response.status, body);
 }
@@ -164,7 +170,7 @@ export async function createReceipt(input: {
 }): Promise<Receipt> {
   const receipt = await call<unknown>('/receipts', { method: 'POST', body: input });
   if (!isReceiptOf(receipt, input.id)) {
-    throw new ApiError('Antwort des Servers unvollständig', 'server');
+    throw new ApiError(msg('Antwort des Servers unvollständig'), 'server');
   }
   return receipt;
 }

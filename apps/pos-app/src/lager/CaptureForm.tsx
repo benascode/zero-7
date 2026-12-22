@@ -15,6 +15,7 @@ import {
   type CaptureFormErrors,
   type CaptureFormState,
 } from './capture-form';
+import { useI18n, type MessageKey } from '../i18n';
 
 interface Props {
   /** Scanned code; empty = product without a manufacturer code. */
@@ -33,9 +34,10 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
   const [errors, setErrors] = useState<CaptureFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { t, tr } = useI18n();
 
   const fail = (error: unknown) => {
-    setFailure(errorText(error));
+    setFailure(errorText(error, tr));
     if (error instanceof ApiError && error.kind === 'forbidden') onSessionLost();
   };
 
@@ -90,16 +92,16 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
       className="space-y-4 rounded-2xl border border-line bg-white p-4"
     >
       <div>
-        <h2 className="text-lg font-semibold">Artikel erfassen</h2>
+        <h2 className="text-lg font-semibold">{t('Artikel erfassen')}</h2>
         <p className="mt-1 text-sm tabular-nums text-muted">
           {code
-            ? `Strichcode ${code}`
-            : 'Ohne Hersteller-Code: Ein eigener Strichcode wird vergeben.'}
+            ? t('Strichcode {code}', { code })
+            : t('Ohne Hersteller-Code: Ein eigener Strichcode wird vergeben.')}
         </p>
-        {errors.gtin && <p className="text-sm text-bad">{errors.gtin}</p>}
+        {errors.gtin && <p className="text-sm text-bad">{tr(errors.gtin)}</p>}
       </div>
 
-      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Art der Erfassung">
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label={t('Art der Erfassung')}>
         {(
           [
             ['new', 'Neuer Artikel'],
@@ -113,7 +115,7 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
             onClick={() => set('mode', mode)}
             className={`min-h-12 rounded-xl border px-2 ${form.mode === mode ? 'border-ink bg-ink text-cream' : 'border-line text-muted'}`}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
@@ -139,7 +141,7 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
                 onChange={(e) => set('categoryId', e.target.value)}
                 className={INPUT}
               >
-                <option value="">Bitte wählen</option>
+                <option value="">{t('Bitte wählen')}</option>
                 {data?.categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -212,7 +214,7 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
             >
               {data?.taxCategories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {tr(c.name)}
                 </option>
               ))}
             </select>
@@ -230,14 +232,14 @@ export function CaptureForm({ code, onSaved, onCancel, onSessionLost }: Props) {
           onClick={onCancel}
           className="min-h-14 rounded-2xl border border-line text-muted active:bg-sand"
         >
-          Abbrechen
+          {t('Abbrechen')}
         </button>
         <button
           type="submit"
           disabled={busy || !data}
           className="min-h-14 rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-50"
         >
-          {busy ? 'Speichern …' : 'Speichern'}
+          {busy ? t('Speichern …') : t('Speichern')}
         </button>
       </div>
     </form>
@@ -249,18 +251,19 @@ function Field({
   error,
   children,
 }: {
-  label: string;
+  label: MessageKey;
   error?: string;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
+  const { t, tr } = useI18n();
   return (
     <div>
       <label htmlFor={id} className="block text-sm text-muted">
-        {label}
+        {t(label)}
       </label>
       {children(id)}
-      {error && <p className="mt-1 text-sm text-bad">{error}</p>}
+      {error && <p className="mt-1 text-sm text-bad">{tr(error)}</p>}
     </div>
   );
 }
@@ -280,6 +283,7 @@ function ProductPicker({
   const id = useId();
   const [term, setTerm] = useState('');
   const [hits, setHits] = useState<ProductHit[] | null>(null);
+  const { t, tr } = useI18n();
 
   async function search() {
     if (term.trim().length < 2) return;
@@ -293,7 +297,7 @@ function ProductPicker({
   if (product) {
     return (
       <div>
-        <p className="text-sm text-muted">Artikel</p>
+        <p className="text-sm text-muted">{t('Artikel')}</p>
         <div className="mt-1 flex items-center gap-2">
           <p className="min-w-0 flex-1 truncate text-lg font-medium">{product.name}</p>
           <button
@@ -301,10 +305,10 @@ function ProductPicker({
             onClick={() => onPick(null)}
             className="min-h-11 rounded-xl border border-line px-3 text-sm"
           >
-            Ändern
+            {t('Ändern')}
           </button>
         </div>
-        {error && <p className="mt-1 text-sm text-bad">{error}</p>}
+        {error && <p className="mt-1 text-sm text-bad">{tr(error)}</p>}
       </div>
     );
   }
@@ -312,7 +316,7 @@ function ProductPicker({
   return (
     <div>
       <label htmlFor={id} className="block text-sm text-muted">
-        Artikel suchen
+        {t('Artikel suchen')}
       </label>
       <div className="mt-1 flex gap-2">
         <input
@@ -326,7 +330,7 @@ function ProductPicker({
               void search();
             }
           }}
-          placeholder="Name, mindestens 2 Zeichen"
+          placeholder={t('Name, mindestens 2 Zeichen')}
           className="min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-white px-4"
         />
         <button
@@ -334,11 +338,13 @@ function ProductPicker({
           onClick={() => void search()}
           className="min-h-12 rounded-xl border border-line px-4"
         >
-          Suchen
+          {t('Suchen')}
         </button>
       </div>
-      {error && <p className="mt-1 text-sm text-bad">{error}</p>}
-      {hits && hits.length === 0 && <p className="mt-2 text-muted">Kein Artikel gefunden.</p>}
+      {error && <p className="mt-1 text-sm text-bad">{tr(error)}</p>}
+      {hits && hits.length === 0 && (
+        <p className="mt-2 text-muted">{t('Kein Artikel gefunden.')}</p>
+      )}
       {hits && hits.length > 0 && (
         <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
           {hits.map((hit) => (
