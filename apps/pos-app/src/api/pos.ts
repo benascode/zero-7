@@ -116,6 +116,7 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ],
   ['cash refunds only at the central register', msg('Bargeld zurück nur an der zentralen Kasse')],
   ['article not on the receipt', msg('Artikel nicht auf dem Beleg')],
+  ['too many e-mails for this receipt', msg('Zu viele E-Mails für diesen Beleg')],
   [
     'a discounted article can only be on one line',
     msg('Ein rabattierter Artikel darf nur auf einer Zeile stehen'),
@@ -240,6 +241,41 @@ export const fetchSessionReceipts = (sessionId: string) =>
 
 export const fetchRefundable = (number: string) =>
   call<Refundable>(`/receipts/${encodeURIComponent(number)}/refundable`);
+
+/** A receipt as printed and mailed (pos service, receipt-document.ts); amounts signed. */
+export interface ReceiptDocument {
+  store: { name: string; address?: string; uid?: string; phone?: string; email?: string };
+  number: string;
+  kind: ReceiptKind;
+  originalNumber?: string;
+  createdAt: string;
+  register?: string;
+  lines: {
+    name: string;
+    quantity: number;
+    unitPriceRappen: number;
+    grossRappen: number;
+    discountRappen: number;
+    netRappen: number;
+    vatCode: string;
+  }[];
+  discountRappen: number;
+  totalRappen: number;
+  roundingRappen: number;
+  payableRappen: number;
+  payment: PaymentMethod;
+  vat: { code: string; rateBp: number; grossRappen: number; vatRappen: number }[];
+}
+
+export const fetchReceiptDocument = (number: string) =>
+  call<ReceiptDocument>(`/receipts/${encodeURIComponent(number)}/document`);
+
+/** The id is created once per address: a retry after a lost answer sends one mail. */
+export const emailReceipt = (number: string, id: string, to: string, locale: string) =>
+  call<null>(`/receipts/${encodeURIComponent(number)}/email`, {
+    method: 'POST',
+    body: { id, to, locale },
+  });
 
 export const fetchSettings = () => call<{ discountLimitPercent: number }>('/settings');
 

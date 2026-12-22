@@ -81,6 +81,20 @@ test('store management creates registers and pairs a device that sells', async (
   const payable = rappenOf(await paid.innerText());
   const cashNumber = /Beleg (\S+):/.exec(await paid.innerText())?.[1] ?? '';
 
+  // --- Receipt: 80 mm view with VAT summary, sent by e-mail ------------------------------
+  await device.getByRole('button', { name: `Beleg ${cashNumber} drucken oder senden` }).click();
+  const receiptView = device.getByRole('dialog', { name: `Beleg ${cashNumber}` });
+  const paper = receiptView.locator('.receipt-paper');
+  await expect(paper).toContainText(`Beleg ${cashNumber}`);
+  await expect(paper).toContainText('Preise inkl. MWST');
+  await expect(paper).toContainText('Bezahlt (Bar)');
+  await receiptView.getByPlaceholder('E-Mail der Kundin oder des Kunden').fill('kunde@example.com');
+  await receiptView.getByRole('button', { name: 'Senden' }).click();
+  await expect(receiptView.getByRole('status')).toContainText(
+    'Beleg wird an kunde@example.com gesendet',
+  );
+  await receiptView.getByRole('button', { name: 'Schliessen' }).click();
+
   // --- Discounted card sale, then cancelled -------------------------------------------
   await scan();
   await scan();

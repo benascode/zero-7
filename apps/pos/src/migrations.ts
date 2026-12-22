@@ -106,5 +106,21 @@ export function migrations(schema: string): Migration[] {
         `CREATE INDEX "receipt_refers_to" ON "receipt" ("refers_to") WHERE "refers_to" IS NOT NULL`,
       ],
     },
+    {
+      id: '0004-receipt-copies',
+      up: [
+        // The seller as on the day of the receipt: copies keep it after a change of settings.
+        `ALTER TABLE "receipt" ADD COLUMN "store" jsonb`,
+        // Receipts sent by e-mail: who asked and when (no address); the id from the device
+        // makes a retry send once, the count limits mails per receipt.
+        `CREATE TABLE "receipt_email" (
+          "id" uuid PRIMARY KEY,
+          "receipt_id" uuid NOT NULL REFERENCES "receipt" ("id"),
+          "requested_by" varchar(64) NOT NULL,
+          "created_at" timestamptz NOT NULL DEFAULT now()
+        )`,
+        `CREATE INDEX "receipt_email_receipt" ON "receipt_email" ("receipt_id")`,
+      ],
+    },
   ];
 }

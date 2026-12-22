@@ -62,7 +62,10 @@ Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose
   (Z report). Discounts per line or receipt (percent or francs, always with a reason; cashiers up to
   `POS_DISCOUNT_LIMIT_PERCENT`, default 10 %, store management above), storno of a receipt of the open session and
   returns by receipt number with a choice of units: counter-receipts in the journal, stock booked back, the money
-  refunded with the original payment method (cash only at the central register).
+  refunded with the original payment method (cash only at the central register). Receipts as an 80 mm print view
+  (seller with UID, VAT code per line and VAT per rate; VAT only with a VAT number `CHE-… MWST`) and by e-mail in
+  the till's language (at most three mails per receipt; the address is kept only in the event on its way – POS outbox up to 7 days, NATS stream 30 days – and in the notification delivery log); copies of
+  other registers only for store management.
 - **Stock app** in the same PWA: scan a barcode (hand scanner or the device camera), show the product, capture
   unknown products as drafts (quick capture) with own EAN-13 codes for products without a manufacturer code.
   Labels as PDF for A4 sheets (3 × 8, 70 × 37 mm: name, size/colour, price, EAN barcode) from scanned articles or a
@@ -329,6 +332,8 @@ Specifications: [`docs/spec/`](docs/spec).
 
 ## Limitations
 
+- Till receipts are simplified receipts (Swiss VAT Ordinance Art. 57, up to CHF 400): above that a customer who needs
+  a full invoice with name and address gets it from the commerce dashboard, not from the till.
 - Docker Compose runs on one host: it scales up to that host's CPU, not beyond (see the load test reference).
 - The stock import matches variants by GTIN only: rows need a valid manufacturer or own code.
 

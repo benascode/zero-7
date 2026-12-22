@@ -25,6 +25,7 @@ import {
 } from './api/pos';
 import { cartReducer, cartTotal, cartTotals } from './cart';
 import { DiscountEditor } from './DiscountEditor';
+import { ReceiptView } from './ReceiptView';
 import { Refunds } from './Refunds';
 import { loadPendingRefund, PENDING_REFUND_KEY } from './pending-refund';
 import { useI18n, type MessageKey } from './i18n';
@@ -85,6 +86,9 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   // Line (variant id) or 'receipt' whose discount is being edited.
   const [editing, setEditing] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'receipts' | 'return' | null>(null);
+  // The last receipt of this till (to print or mail it) and the one shown.
+  const [lastReceipt, setLastReceipt] = useState<string | null>(null);
+  const [shownReceipt, setShownReceipt] = useState<string | null>(null);
   // A refund with an unknown outcome (pending-refund.ts) keeps the session open.
   const [refundPending, setRefundPending] = useState(false);
   const closeDialog = () => setDialog(null);
@@ -247,7 +251,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
 
   useScanner(
     (code) => void addByCode(code),
-    active && !!register && !!sessionId && !locked && dialog === null,
+    active && !!register && !!sessionId && !locked && dialog === null && shownReceipt === null,
   );
 
   /**
@@ -306,6 +310,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         setSale(null);
         dispatch({ type: 'clear' });
         resetDiscounts();
+        setLastReceipt(receipt.number);
         setNotice({
           kind: 'ok',
           text: t('Beleg {number}: {amount} bezahlt', {
@@ -361,7 +366,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   if (register === null) {
     return (
       <form
-        className="mx-auto flex h-full max-w-md flex-col justify-center gap-3 p-6"
+        className="mx-auto flex h-full max-w-md flex-col justify-center-safe gap-3 overflow-y-auto p-6"
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
@@ -430,7 +435,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   if (sessionId === null) {
     return (
       <form
-        className="mx-auto flex h-full max-w-md flex-col justify-center gap-3 p-6"
+        className="mx-auto flex h-full max-w-md flex-col justify-center-safe gap-3 overflow-y-auto p-6"
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
@@ -632,6 +637,19 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             </p>
           )}
         </div>
+        {/* Only until the next sale starts: never the previous customer's receipt mid-sale. */}
+        {lastReceipt && lines.length === 0 && !busy && !locked && (
+          <button
+            type="button"
+            onClick={() => setShownReceipt(lastReceipt)}
+            className="mt-2 min-h-12 rounded-2xl border border-line"
+          >
+            {t('Beleg {number} drucken oder senden', { number: lastReceipt })}
+          </button>
+        )}
+        {shownReceipt && (
+          <ReceiptView number={shownReceipt} onClose={() => setShownReceipt(null)} />
+        )}
 
         <dl className="mt-auto space-y-2 text-lg">
           <div className="flex justify-between text-muted">
@@ -774,9 +792,14 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             sessionId={sessionId}
             cashDrawer={register.cashDrawer}
             onClose={closeDialog}
-            onDone={(text) => {
+            onDone={(text, number) => {
               closeDialog();
               setNotice({ kind: 'ok', text });
+              setLastReceipt(number);
+            }}
+            onShowReceipt={(number) => {
+              closeDialog();
+              setShownReceipt(number);
             }}
           />
         )}
@@ -799,6 +822,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               setReport(closing);
               setNotice(null);
               setSessionId(null);
+              setLastReceipt(null);
             });
           }}
         >

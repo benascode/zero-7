@@ -5,7 +5,7 @@ import { migrate, pgDb } from '@zero7/service-kit';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Env } from './env.js';
-import type { Mailer } from './mailer.js';
+import { PermanentMailError, type Mailer } from './mailer.js';
 import { migrations } from './migrations.js';
 import { NotificationService } from './notification.service.js';
 import type { Mail } from './templates.js';
@@ -18,11 +18,16 @@ describe.skipIf(!url)('notification service (PostgreSQL)', () => {
   const db = pgDb(pool);
   const sent: Mail[] = [];
   let failNext = false;
+  let refuseNext = false;
   const mailer: Mailer = {
     send: (mail) => {
       if (failNext) {
         failNext = false;
         return Promise.reject(new Error('smtp down'));
+      }
+      if (refuseNext) {
+        refuseNext = false;
+        return Promise.reject(new PermanentMailError(550));
       }
       sent.push(mail);
       return Promise.resolve(`<${sent.length}@example.ch>`);
@@ -34,7 +39,10 @@ describe.skipIf(!url)('notification service (PostgreSQL)', () => {
     handleOnce(db, 'notification', event, (tx, e) => service.deliver(tx, e), schema);
 
   beforeAll(async () => {
-    expect(await migrate(db, migrations(schema), schema)).toEqual(['0001-delivery']);
+    expect(await migrate(db, migrations(schema), schema)).toEqual([
+      '0001-delivery',
+      '0002-delivery-failed',
+    ]);
   });
 
   afterAll(async () => {
@@ -66,6 +74,21 @@ describe.skipIf(!url)('notification service (PostgreSQL)', () => {
         message_id: '<1@example.ch>',
       },
     ]);
+  });
+
+  it('records a recipient refused for good once, without retrying', async () => {
+    const event = createEvent('inventory.reorder.required', 'inventory', {
+      sku: 'B-200',
+      variantId: '13',
+      onHand: 0,
+      minimum: 2,
+    });
+    refuseNext = true;
+    expect(await deliver(event)).toBe(true);
+    const { rows } = await pool.query(`SELECT "status" FROM "delivery" WHERE "event_id" = $1`, [
+      event.id,
+    ]);
+    expect(rows).toEqual([{ status: 'failed' }]);
   });
 
   it('prunes deliveries past the retention period', async () => {

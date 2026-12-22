@@ -81,6 +81,14 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
         handle,
         logger: { warn },
       }),
+      await consume({
+        nc: this.nc,
+        stream: 'POS',
+        durable: 'notification-receipts',
+        types: ['pos.receipt.emailed'],
+        handle,
+        logger: { warn },
+      }),
     );
     this.log.log('event consumers started');
   }

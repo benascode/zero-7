@@ -2,7 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Envelope } from '@zero7/contracts';
 import type { Sql } from '@zero7/messaging';
 import type { Env } from './env.js';
-import type { Mailer } from './mailer.js';
+import { PermanentMailError, type Mailer } from './mailer.js';
+import { receiptMail } from './receipt-mail.js';
 import { orderConfirmation, reorderNotice, type Mail } from './templates.js';
 import { ENV, MAILER } from './tokens.js';
 
@@ -21,6 +22,11 @@ export function mailFor(
       const mail = reorderNotice(data, env.REORDER_EMAIL_TO);
       return mail && { kind: 'reorder-notice', mail };
     }
+    case 'pos.receipt.emailed':
+      return {
+        kind: 'receipt',
+        mail: receiptMail(event.data as Envelope<'pos.receipt.emailed'>['data']),
+      };
     default:
       return undefined;
   }
@@ -43,7 +49,16 @@ export class NotificationService {
     if (!next) {
       return;
     }
-    const messageId = await this.mailer.send(next.mail);
+    let messageId: string | undefined;
+    let status: 'sent' | 'skipped' | 'failed';
+    try {
+      messageId = await this.mailer.send(next.mail);
+      status = messageId ? 'sent' : 'skipped';
+    } catch (err) {
+      // Refused for good (unknown address): recorded once, not retried forever.
+      if (!(err instanceof PermanentMailError)) throw err;
+      status = 'failed';
+    }
     await tx.query(
       `INSERT INTO "delivery" ("event_id", "kind", "recipient", "subject", "status", "message_id")
        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT ("event_id", "kind") DO NOTHING`,
@@ -52,7 +67,7 @@ export class NotificationService {
         next.kind,
         next.mail.to,
         next.mail.subject.slice(0, 300),
-        messageId ? 'sent' : 'skipped',
+        status,
         messageId?.slice(0, 300) ?? null,
       ],
     );
