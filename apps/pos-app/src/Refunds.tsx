@@ -87,6 +87,30 @@ export function Refunds({
         amount: chf(rappen(-done.payableRappen)),
         payment: t(PAYMENT_LABELS.get(done.payment ?? 'cash') ?? 'Bar'),
       };
+      // Booked, but Stripe refused the refund: the cashier pays out another way.
+      if (done.refundStatus === 'failed') {
+        clearPendingRefund(request.id);
+        setPending(null);
+        setError(
+          t(
+            'Beleg {number} gebucht, aber die Rückzahlung wurde abgelehnt – im Stripe-Dashboard prüfen',
+            {
+              number: done.number,
+            },
+          ),
+        );
+        return;
+      }
+      // Stripe takes the refund but finishes it later (e.g. TWINT): say so.
+      if (done.refundStatus === 'pending') {
+        clearPendingRefund(request.id);
+        setPending(null);
+        onDone(
+          t('Beleg {number} gebucht – die Rückzahlung läuft bei Stripe', { number: done.number }),
+          done.number,
+        );
+        return;
+      }
       onDone(
         request.kind === 'storno'
           ? t('Storno {number}: {amount} zurück ({payment})', params)

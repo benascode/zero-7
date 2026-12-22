@@ -21,7 +21,7 @@ type ScaleRule struct {
 }
 
 // DefaultScaleRules cover the stateless services of the compose stack. Data services
-// (postgres, redis, nats), Caddy and the static till app stay at one replica.
+// (postgres, nats), Caddy and the static till app stay at one replica.
 var DefaultScaleRules = []ScaleRule{
 	{Service: "api", Min: 1, Max: 4},
 	{Service: "shop", Min: 1, Max: 4},

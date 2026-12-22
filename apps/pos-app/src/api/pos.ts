@@ -12,6 +12,8 @@ export interface Register {
   id: string;
   name: string;
   cashDrawer: boolean;
+  /** A Stripe Terminal reader is connected (card payments through Stripe). */
+  cardReader?: boolean;
 }
 
 /** Device binding (spec A2): sent by the pos service when this device is not the register. */
@@ -29,6 +31,8 @@ export interface Receipt {
   roundingRappen: number;
   /** Counter-receipts: the payment method the money goes back with. */
   payment?: PaymentMethod;
+  /** Counter-receipts of Stripe payments: the state of the refund at Stripe. */
+  refundStatus?: 'pending' | 'succeeded' | 'failed';
 }
 
 /** A receipt of the open session, as listed for storno. */
@@ -87,6 +91,8 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['cash is only accepted at the central register', msg('Bargeld nur an der zentralen Kasse')],
   ['register already has an open session', msg('Diese Kasse ist bereits geöffnet')],
   ['session is closed', msg('Die Kasse ist geschlossen')],
+  ['bexio is not configured', msg('bexio ist nicht eingerichtet')],
+  ['entry not found', msg('Buchung nicht gefunden')],
   ['session is already closed', msg('Die Kasse ist bereits geschlossen')],
   ['only the central register has a cash float', msg('Wechselgeld nur an der zentralen Kasse')],
   ['only the central register counts cash', msg('Bargeld wird nur an der zentralen Kasse gezählt')],
@@ -117,6 +123,26 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['cash refunds only at the central register', msg('Bargeld zurück nur an der zentralen Kasse')],
   ['article not on the receipt', msg('Artikel nicht auf dem Beleg')],
   ['too many e-mails for this receipt', msg('Zu viele E-Mails für diesen Beleg')],
+  ['card payments are not configured', msg('Kartenzahlung ist nicht eingerichtet')],
+  ['no card reader at this register', msg('An dieser Kasse ist kein Kartenleser verbunden')],
+  ['card reader is busy', msg('Der Kartenleser ist gerade beschäftigt – nochmals versuchen')],
+  ['payment not completed', msg('Zahlung nicht abgeschlossen')],
+  ['payment not found', msg('Zahlung nicht gefunden')],
+  ['payment amount does not match', msg('Zahlungsbetrag stimmt nicht')],
+  ['payment is for another receipt', msg('Zahlung gehört zu einem anderen Beleg')],
+  ['refund refused by the payment provider', msg('Rückzahlung vom Zahlungsanbieter abgelehnt')],
+  ['a registration code is needed', msg('Registrierungscode des Kartenlesers fehlt')],
+  ['payment is still running', msg('Die Zahlung läuft noch')],
+  [
+    'a card payment is still running',
+    msg('Eine Kartenzahlung läuft noch – zuerst abschliessen oder abbrechen'),
+  ],
+  [
+    'card payments run through the payment provider',
+    msg('Karte und TWINT laufen über den Zahlungsanbieter'),
+  ],
+  ['TWINT needs POS_PUBLIC_URL', msg('TWINT ist nicht eingerichtet (POS_PUBLIC_URL)')],
+  ['payment was refunded', msg('Zahlung wurde zurückerstattet')],
   [
     'a discounted article can only be on one line',
     msg('Ein rabattierter Artikel darf nur auf einer Zeile stehen'),
@@ -264,6 +290,10 @@ export interface ReceiptDocument {
   roundingRappen: number;
   payableRappen: number;
   payment: PaymentMethod;
+  /** Counter-receipts of Stripe payments: refund still pending or refused. */
+  refund?: 'pending' | 'failed';
+  /** Card on a reader: brand, last digits and EMV data for the receipt. */
+  card?: { brand: string; last4: string; application?: string; aid?: string; accountType?: string };
   vat: { code: string; rateBp: number; grossRappen: number; vatRappen: number }[];
 }
 
@@ -277,7 +307,65 @@ export const emailReceipt = (number: string, id: string, to: string, locale: str
     body: { id, to, locale },
   });
 
-export const fetchSettings = () => call<{ discountLimitPercent: number }>('/settings');
+export interface PosSettings {
+  discountLimitPercent: number;
+  /** stripe: card on the register's reader, TWINT by QR code; external: booked as paid. */
+  cardPayments?: 'stripe' | 'external';
+  /** Stripe test keys: simulated reader and test cards. */
+  testMode?: boolean;
+}
+
+export const fetchSettings = () => call<PosSettings>('/settings');
+
+/** A card or TWINT payment through Stripe while it runs (the till polls it). */
+export interface PaymentState {
+  receiptId: string;
+  method: 'card' | 'twint';
+  amountRappen: number;
+  status: 'pending' | 'succeeded' | 'failed';
+  /** TWINT: Stripe's payment page, shown as QR code. */
+  qrUrl?: string;
+  /** Card: the reader is not working on this payment (send it again). */
+  readerIdle?: boolean;
+  error?: string;
+  /** Succeeded: the receipt the pos service booked. */
+  receipt?: { number: string; payableRappen: number };
+}
+
+export type SaleRequest = Parameters<typeof createReceipt>[0];
+
+/** Starts the payment of a sale; the same receipt id returns the running payment. */
+export const startPayment = (input: SaleRequest) =>
+  call<PaymentState>('/payments', { method: 'POST', body: input });
+
+export const fetchPayment = (receiptId: string) =>
+  call<PaymentState>(`/payments/${encodeURIComponent(receiptId)}`);
+
+export const cancelPayment = (receiptId: string) =>
+  call<PaymentState>(`/payments/${encodeURIComponent(receiptId)}/cancel`, {
+    method: 'POST',
+    body: {},
+  });
+
+export const retryReader = (receiptId: string) =>
+  call<PaymentState>(`/payments/${encodeURIComponent(receiptId)}/reader`, {
+    method: 'POST',
+    body: {},
+  });
+
+/** Test mode: a test card on the simulated reader. */
+export const presentTestCard = (receiptId: string, outcome: 'approve' | 'decline') =>
+  call<PaymentState>(`/payments/${encodeURIComponent(receiptId)}/test-card`, {
+    method: 'POST',
+    body: { outcome },
+  });
+
+/** Store management: connects a Stripe Terminal reader to a register. */
+export const connectReader = (registerId: string, registrationCode?: string) =>
+  call<ManagedRegister>(`/registers/${encodeURIComponent(registerId)}/reader`, {
+    method: 'POST',
+    body: registrationCode ? { registrationCode } : {},
+  });
 
 /** Storno or return; the id is created once per attempt, a retry cannot refund twice. */
 export async function createRefund(input: RefundRequest): Promise<Receipt> {
@@ -323,3 +411,33 @@ export function isReceiptOf(value: unknown, id: string): value is Receipt {
     Number.isSafeInteger(r.roundingRappen)
   );
 }
+
+/** The closings and corrections of a day for the books; bexio: a token is configured. */
+export interface Bookkeeping {
+  bexio: boolean;
+  entries: {
+    kind: 'session' | 'correction';
+    id: string;
+    /** Register of a closing, receipt number of a correction. */
+    label: string;
+    at: string;
+    amountRappen: number;
+    /** A Stripe refund of the session has no answer yet. */
+    waiting?: boolean;
+    bexio?: { status: 'pending' | 'sending' | 'booked' | 'failed'; error?: string };
+  }[];
+}
+
+export const fetchBookkeeping = (date: string) =>
+  call<Bookkeeping>(`/bookkeeping/entries?date=${encodeURIComponent(date)}`);
+
+/** Download of a day's entries (the browser sends the session cookie). */
+export const bookkeepingCsvUrl = (date: string) =>
+  `${POS_URL}/bookkeeping/csv?date=${encodeURIComponent(date)}`;
+
+/** Sends an entry to bexio (again, after a refusal). */
+export const sendToBexio = (kind: Bookkeeping['entries'][number]['kind'], id: string) =>
+  call<null>(
+    `/bookkeeping/${kind === 'session' ? 'sessions' : 'corrections'}/${encodeURIComponent(id)}/bexio`,
+    { method: 'POST', body: {} },
+  );

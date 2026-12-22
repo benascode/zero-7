@@ -9,6 +9,8 @@ export interface ProductCard {
   slug: string;
   name: string;
   image: string | null;
+  /** Article type for the drawing shown without a photo. */
+  category: Category | null;
   price: Price;
   inStock: boolean;
 }
@@ -23,12 +25,21 @@ export const PAGE_SIZE = 24;
 
 /** Category codes of the catalogue structure (apps/api/src/scripts/catalog-structure.ts). */
 export const CATEGORIES = ['baby', 'kids', 'shoes', 'toys', 'strollers'] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** The first category among a product's facet value codes (category facet only). */
+export function categoryOf(values: readonly { facet: string; code: string }[]): Category | null {
+  const codes: readonly string[] = CATEGORIES;
+  const hit = values.find((v) => v.facet === 'category' && codes.includes(v.code));
+  return (hit?.code as Category | undefined) ?? null;
+}
 export const AGE_GROUPS = ['a0', 'a1', 'a4', 'a8', 'a12'] as const;
 
 interface SearchItem {
   slug: string;
   productName: string;
   productAsset: { preview: string } | null;
+  facetValueIds: string[];
   priceWithTax: { value?: number; min?: number; max?: number };
   inStock: boolean;
 }
@@ -37,26 +48,29 @@ const SEARCH = `query Search($input: SearchInput!) {
   search(input: $input) {
     totalItems
     items {
-      slug productName inStock
+      slug productName inStock facetValueIds
       productAsset { preview }
       priceWithTax { ... on SinglePrice { value } ... on PriceRange { min max } }
     }
   }
 }`;
 
-function toCard(i: SearchItem): ProductCard {
+function toCard(i: SearchItem, categories: ReadonlyMap<string, Category>): ProductCard {
   const p = i.priceWithTax;
   return {
     slug: i.slug,
     name: i.productName,
     image: i.productAsset ? `${i.productAsset.preview}?preset=medium` : null,
+    category: i.facetValueIds.map((id) => categories.get(id)).find(Boolean) ?? null,
     price: p.value !== undefined ? { value: p.value } : { min: p.min ?? 0, max: p.max ?? 0 },
     inStock: i.inStock,
   };
 }
 
 /** Facet values by facet code and value code ("category" → "baby" → id). */
-export async function facetValues(locale: string): Promise<Map<string, Map<string, FacetValue>>> {
+export const facetValues = cache(async function facetValues(
+  locale: string,
+): Promise<Map<string, Map<string, FacetValue>>> {
   const data = await shopApi<{
     facets: { items: { code: string; values: FacetValue[] }[] };
   }>(
@@ -65,7 +79,18 @@ export async function facetValues(locale: string): Promise<Map<string, Map<strin
     locale,
   );
   return new Map(data.facets.items.map((f) => [f.code, new Map(f.values.map((v) => [v.code, v]))]));
-}
+});
+
+/** Category facet value ids → category code, read once per request. */
+const categoryIds = cache(async (locale: string): Promise<Map<string, Category>> => {
+  const values = (await facetValues(locale)).get('category') ?? new Map<string, FacetValue>();
+  const ids = new Map<string, Category>();
+  for (const v of values.values()) {
+    const category = categoryOf([{ facet: 'category', code: v.code }]);
+    if (category) ids.set(v.id, category);
+  }
+  return ids;
+});
 
 export async function searchProducts(
   input: { term?: string; facetValueIds?: string[]; page?: number },
@@ -87,7 +112,11 @@ export async function searchProducts(
     },
     locale,
   );
-  return { total: data.search.totalItems, items: data.search.items.map(toCard) };
+  const categories = await categoryIds(locale);
+  return {
+    total: data.search.totalItems,
+    items: data.search.items.map((i) => toCard(i, categories)),
+  };
 }
 
 /** The newest released products (category "Neu"). */
@@ -98,13 +127,17 @@ export async function newProducts(locale: string): Promise<ProductCard[]> {
         slug: string;
         name: string;
         featuredAsset: { preview: string } | null;
+        facetValues: { code: string; facet: { code: string } }[];
         variants: { priceWithTax: number; stockLevel: string }[];
       }[];
     };
   }>(
     `query NewProducts {
       products(options: { take: ${PAGE_SIZE}, sort: { createdAt: DESC } }) {
-        items { slug name featuredAsset { preview } variants { priceWithTax stockLevel } }
+        items {
+          slug name featuredAsset { preview } facetValues { code facet { code } }
+          variants { priceWithTax stockLevel }
+        }
       }
     }`,
     {},
@@ -120,6 +153,7 @@ export async function newProducts(locale: string): Promise<ProductCard[]> {
         slug: p.slug,
         name: p.name,
         image: p.featuredAsset ? `${p.featuredAsset.preview}?preset=medium` : null,
+        category: categoryOf(p.facetValues.map((f) => ({ facet: f.facet.code, code: f.code }))),
         price: min === max ? { value: min } : { min, max },
         inStock: p.variants.some((v) => v.stockLevel !== 'OUT_OF_STOCK'),
       };
@@ -132,6 +166,7 @@ export interface ProductDetail {
   description: string;
   images: string[];
   facets: { facet: string; name: string }[];
+  category: Category | null;
   variants: {
     id: string;
     name: string;
@@ -152,7 +187,7 @@ async function productUncached(slug: string, locale: string): Promise<ProductDet
       description: string;
       featuredAsset: { preview: string } | null;
       assets: { preview: string }[];
-      facetValues: { name: string; facet: { code: string } }[];
+      facetValues: { name: string; code: string; facet: { code: string } }[];
       variants: {
         id: string;
         name: string;
@@ -166,7 +201,7 @@ async function productUncached(slug: string, locale: string): Promise<ProductDet
       product(slug: $slug) {
         id name description
         featuredAsset { preview } assets { preview }
-        facetValues { name facet { code } }
+        facetValues { name code facet { code } }
         variants { id name priceWithTax stockLevel options { name group { name } } }
       }
     }`,
@@ -184,6 +219,7 @@ async function productUncached(slug: string, locale: string): Promise<ProductDet
     description: p.description,
     images,
     facets: p.facetValues.map((f) => ({ facet: f.facet.code, name: f.name })),
+    category: categoryOf(p.facetValues.map((f) => ({ facet: f.facet.code, code: f.code }))),
     variants: p.variants.map((v) => ({
       id: v.id,
       name: v.name,

@@ -30,14 +30,6 @@ const schema = z
     // Empty = system CAs (enough for Azure Database for PostgreSQL, for example).
     DB_SSL_CA_FILE: z.string().optional(),
 
-    REDIS_HOST: z.string().optional(),
-    REDIS_PORT: z.coerce.number().int().positive().default(6379),
-    REDIS_PASSWORD: z.string().optional(),
-    REDIS_TLS: z
-      .enum(['true', 'false'])
-      .default('false')
-      .transform((v) => v === 'true'),
-
     COOKIE_SECRET: z.string().min(32, 'COOKIE_SECRET must be at least 32 characters long'),
     SUPERADMIN_USERNAME: z.string().min(3),
     SUPERADMIN_PASSWORD: z

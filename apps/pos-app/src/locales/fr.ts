@@ -388,4 +388,68 @@ export const fr = {
   'Beleg {number} drucken oder senden': 'Imprimer ou envoyer le ticket {number}',
   'Beleg wird an {email} gesendet': 'Le ticket est envoyé à {email}',
   'Zu viele E-Mails für diesen Beleg': 'Trop d’e-mails pour ce ticket',
+  'Kartenzahlung ist nicht eingerichtet': 'Le paiement par carte n’est pas configuré',
+  'An dieser Kasse ist kein Kartenleser verbunden':
+    'Aucun lecteur de cartes n’est connecté à cette caisse',
+  'Zahlung nicht abgeschlossen': 'Paiement non terminé',
+  'Zahlung nicht gefunden': 'Paiement introuvable',
+  'Zahlungsbetrag stimmt nicht': 'Le montant du paiement ne correspond pas',
+  'Zahlung gehört zu einem anderen Beleg': 'Le paiement appartient à un autre ticket',
+  'Rückzahlung vom Zahlungsanbieter abgelehnt':
+    'Remboursement refusé par le prestataire de paiement',
+  'Registrierungscode des Kartenlesers fehlt': 'Code d’enregistrement du lecteur manquant',
+  Zahlung: 'Paiement',
+  'Karte am Kartenleser vorhalten oder einstecken: {amount}':
+    'Présenter ou insérer la carte au lecteur : {amount}',
+  'TWINT-QR-Code': 'Code QR TWINT',
+  'Warte auf die Zahlung …': 'En attente du paiement …',
+  'Testkarte: bezahlt': 'Carte de test : payé',
+  'Testkarte: abgelehnt': 'Carte de test : refusé',
+  'Stripe-Testseite öffnen': 'Ouvrir la page de test Stripe',
+  'Zahlung abbrechen': 'Annuler le paiement',
+  'Zahlung abgebrochen': 'Paiement annulé',
+  'Zahlung abgelehnt: {error}': 'Paiement refusé : {error}',
+  'Kein Kartenleser verbunden – unter «Kassen» verbinden':
+    'Aucun lecteur de cartes connecté – le connecter sous « Caisses »',
+  'Kartenleser verbunden': 'lecteur de cartes connecté',
+  'kein Kartenleser': 'pas de lecteur de cartes',
+  'Registrierungscode vom Bildschirm des Kartenlesers':
+    'Code d’enregistrement affiché sur le lecteur de cartes',
+  'Testleser verbinden': 'Connecter un lecteur de test',
+  'Kartenleser verbinden': 'Connecter le lecteur de cartes',
+  'Erneut an den Kartenleser senden': 'Renvoyer au lecteur de cartes',
+  'Mit der Handy-Kamera scannen, dann in TWINT bezahlen: {amount}':
+    'Scanner avec l’appareil photo du téléphone, puis payer dans TWINT : {amount}',
+  'Die Zahlung läuft noch': 'Le paiement est encore en cours',
+  'Eine Kartenzahlung läuft noch – zuerst abschliessen oder abbrechen':
+    'Un paiement par carte est encore en cours – le terminer ou l’annuler d’abord',
+  'Karte und TWINT laufen über den Zahlungsanbieter':
+    'Carte et TWINT passent par le prestataire de paiement',
+  'TWINT ist nicht eingerichtet (POS_PUBLIC_URL)': 'TWINT n’est pas configuré (POS_PUBLIC_URL)',
+  'Zahlung wurde zurückerstattet': 'Le paiement a été remboursé',
+  'Beleg {number} gebucht, aber die Rückzahlung wurde abgelehnt – im Stripe-Dashboard prüfen':
+    'Ticket {number} enregistré, mais le remboursement a été refusé – vérifier dans le tableau de bord Stripe',
+  'Beleg {number} gebucht – die Rückzahlung läuft bei Stripe':
+    'Ticket {number} enregistré – le remboursement est en cours chez Stripe',
+  'Rückzahlung bei Stripe ausstehend': 'Remboursement en attente chez Stripe',
+  'Rückzahlung abgelehnt': 'Remboursement refusé',
+  'Kartenleser ersetzen': 'Remplacer le lecteur de cartes',
+  'Einstellungen der Kasse nicht geladen – neuer Versuch …':
+    'Réglages de la caisse non chargés – nouvel essai …',
+  Buchhaltung: 'Comptabilité',
+  'Tagesabschluss vom': 'Clôture du',
+  'An diesem Tag wurde keine Kasse geschlossen.': "Aucune caisse n'a été clôturée ce jour-là.",
+  'bexio: wartet': 'bexio : en attente',
+  'bexio: wird gesendet': 'bexio : envoi en cours',
+  'bexio: gebucht': 'bexio : comptabilisé',
+  'bexio: abgelehnt': 'bexio : refusé',
+  'An bexio senden': 'Envoyer à bexio',
+  'Buchungen als CSV herunterladen': 'Télécharger les écritures en CSV',
+  'bexio ist nicht eingerichtet': "bexio n'est pas configuré",
+  'Der Kartenleser ist gerade beschäftigt – nochmals versuchen':
+    'Le lecteur de cartes est occupé – réessayer',
+  'Korrektur: Rückzahlung {number} abgelehnt': 'Correction : remboursement {number} refusé',
+  'wartet auf die Antwort von Stripe': 'attend la réponse de Stripe',
+  'Buchung nicht gefunden': 'Écriture introuvable',
+  '{error} – Zahlung läuft weiter': '{error} – le paiement continue',
 };

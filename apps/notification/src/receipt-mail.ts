@@ -18,6 +18,8 @@ const texts = {
     paid: 'Bezahlt',
     refunded: 'Zurückbezahlt',
     payment: { cash: 'Bar', card: 'Karte', twint: 'TWINT' },
+    refundPending: 'Rückzahlung bei Stripe ausstehend',
+    refundFailed: 'Rückzahlung abgelehnt',
     vat: 'MWST',
     vatIncluded: 'Preise inkl. MWST',
     uid: 'UID',
@@ -37,6 +39,8 @@ const texts = {
     paid: 'Payé',
     refunded: 'Remboursé',
     payment: { cash: 'Espèces', card: 'Carte', twint: 'TWINT' },
+    refundPending: 'Remboursement en attente chez Stripe',
+    refundFailed: 'Remboursement refusé',
     vat: 'TVA',
     vatIncluded: 'Prix TVA incluse',
     uid: 'IDE',
@@ -56,6 +60,8 @@ const texts = {
     paid: 'Pagato',
     refunded: 'Rimborsato',
     payment: { cash: 'Contanti', card: 'Carta', twint: 'TWINT' },
+    refundPending: 'Rimborso in sospeso presso Stripe',
+    refundFailed: 'Rimborso rifiutato',
     vat: 'IVA',
     vatIncluded: 'Prezzi IVA inclusa',
     uid: 'IDI',
@@ -75,6 +81,8 @@ const texts = {
     paid: 'Paid',
     refunded: 'Refunded',
     payment: { cash: 'Cash', card: 'Card', twint: 'TWINT' },
+    refundPending: 'Refund pending at Stripe',
+    refundFailed: 'Refund refused',
     vat: 'VAT',
     vatIncluded: 'Prices incl. VAT',
     uid: 'UID',
@@ -119,10 +127,38 @@ function rows(r: ReceiptDocument, locale: Locale): { lines: Row[]; totals: Row[]
     { label: t.total, amount: chf(r.totalRappen), strong: true },
     ...(r.roundingRappen !== 0 ? [{ label: t.rounding, amount: chf(r.roundingRappen) }] : []),
     {
-      label: `${refund ? t.refunded : t.paid} (${t.payment[r.payment]})`,
+      // A Stripe refund still open or refused is not "refunded".
+      label: `${
+        !refund
+          ? t.paid
+          : r.refund === 'pending'
+            ? t.refundPending
+            : r.refund === 'failed'
+              ? t.refundFailed
+              : t.refunded
+      } (${t.payment[r.payment]})`,
       amount: chf(Math.abs(r.payableRappen)),
       strong: true,
     },
+    // Card on a reader: brand, last digits and EMV data (card receipt rules).
+    ...(r.card
+      ? [
+          {
+            label: `${r.card.brand.toUpperCase()} **** ${r.card.last4}${r.card.accountType ? ` (${r.card.accountType})` : ''}`,
+            amount: '',
+          },
+          ...(r.card.application || r.card.aid
+            ? [
+                {
+                  label: [r.card.application, r.card.aid && `AID ${r.card.aid}`]
+                    .filter(Boolean)
+                    .join(' · '),
+                  amount: '',
+                },
+              ]
+            : []),
+        ]
+      : []),
   ];
   const vat = r.vat.map((v) => ({
     label: `${v.code} ${t.vat} ${percent(v.rateBp)} (${chf(v.grossRappen)})`,

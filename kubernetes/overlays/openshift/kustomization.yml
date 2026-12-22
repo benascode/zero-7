@@ -80,6 +80,9 @@ patches:
         path: /spec/ingress/2/from/0/namespaceSelector/matchLabels
         value:
           kubernetes.io/metadata.name: openshift-operators
+  - target: { kind: ConfigMap, name: zero7-pos }
+    patch: |-
+      - { op: replace, path: /data/POS_PUBLIC_URL, value: https://kasse.zero-7.ch }
   - target: { kind: ConfigMap, name: zero7-shop }
     patch: |-
       - { op: replace, path: /data/NEXT_PUBLIC_SITE_URL, value: https://www.zero-7.ch }

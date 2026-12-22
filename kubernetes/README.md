@@ -133,6 +133,8 @@ address: Envoy Gateway's load balancer Service keeps it (`externalTrafficPolicy:
    `kubectl -n zero7 rollout status deploy/zero7-api`), then run step 5 again; it switches the Stripe payment
    method on in the shop. The same restart after rotating the keys. Demo installations set
    `PAYMENT_DEMO: 'true'` in the API ConfigMap instead.
+   Books of the till in bexio (optional): the secret `zero7-bexio` with `BEXIO_TOKEN`, then
+   `kubectl -n zero7 rollout restart deploy/zero7-pos`; the accounts are in the ConfigMap `zero7-pos`.
 
 Scaling (HPAs, peak days) and the load test are described in
 [`docs/operations/load-and-scaling.md`](../docs/operations/load-and-scaling.md).

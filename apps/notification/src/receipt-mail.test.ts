@@ -109,6 +109,36 @@ describe('receipt mail', () => {
     expect(mail.text).toMatch(/IVA 2\.6 %.*CHF\s?-0\.50/);
   });
 
+  it('does not call a refused Stripe refund refunded', () => {
+    const mail = receiptMail({
+      to: 'a@example.com',
+      locale: 'de',
+      receipt: { ...receipt, kind: 'return', payment: 'card', refund: 'failed' },
+    });
+    expect(mail.text).toContain('Rückzahlung abgelehnt (Karte)');
+    expect(mail.text).not.toContain('Zurückbezahlt');
+  });
+
+  it('prints the card data of a reader payment', () => {
+    const mail = receiptMail({
+      to: 'a@example.com',
+      locale: 'de',
+      receipt: {
+        ...receipt,
+        payment: 'card',
+        card: {
+          brand: 'visa',
+          last4: '4242',
+          application: 'Visa Credit',
+          aid: 'A0000000031010',
+          accountType: 'credit',
+        },
+      },
+    });
+    expect(mail.text).toContain('VISA **** 4242 (credit)');
+    expect(mail.text).toContain('Visa Credit · AID A0000000031010');
+  });
+
   it('shows no VAT for a seller without VAT number', () => {
     const mail = receiptMail({
       to: 'a@example.com',

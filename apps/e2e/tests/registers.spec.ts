@@ -139,6 +139,21 @@ test('store management creates registers and pairs a device that sells', async (
   await manager.getByRole('button', { name: 'Kasse', exact: true }).click();
   await manager.getByRole('button', { name: 'Kassen', exact: true }).click();
   await expect(central).toContainText(/(?<!kein )Gerät gekoppelt/);
+
+  // --- Books: today's closing is listed and downloads as CSV --------------------------
+  const books = manager.getByRole('region', { name: 'Buchhaltung' });
+  await expect(books.getByText('Zentrale Kasse').first()).toBeVisible();
+  const [download] = await Promise.all([
+    manager.waitForEvent('download'),
+    books.getByRole('link', { name: 'Buchungen als CSV herunterladen' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^kasse-\d{4}-\d{2}-\d{2}\.csv$/);
+  const csv = await download
+    .createReadStream()
+    .then(async (s) => (await s.toArray()).map(String).join(''));
+  // Both sales of this run were taken back: the entries themselves are covered by the
+  // pos integration test.
+  expect(csv).toContain('Datum;Referenz;Soll;Haben;Betrag;MWST;Text');
   expect([...csp, ...deviceCsp]).toEqual([]);
   await Promise.all([managerContext.close(), deviceContext.close()]);
 });

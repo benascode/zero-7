@@ -24,7 +24,13 @@ export default defineConfig({
       workbox: {
         // Cache only the app shell. Never serve API responses (prices, stock) from cache.
         globPatterns: ['**/*.{js,css,html,svg}'],
-        navigateFallbackDenylist: [/^\/admin-api/, /^\/shop-api/, /^\/pos\//, /^\/inventory\//],
+        navigateFallbackDenylist: [
+          /^\/paid\.html/,
+          /^\/admin-api/,
+          /^\/shop-api/,
+          /^\/pos\//,
+          /^\/inventory\//,
+        ],
       },
     }),
   ],

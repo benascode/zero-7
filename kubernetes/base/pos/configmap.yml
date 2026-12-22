@@ -16,3 +16,18 @@ data:
   OTEL_SERVICE_NAME: zero7-pos
   # Highest discount in percent a cashier may give; above it only store management.
   POS_DISCOUNT_LIMIT_PERCENT: '10'
+  # Address of the till (host of the HTTPRoute zero7-kasse; overlays set it): TWINT returns
+  # there after paying.
+  POS_PUBLIC_URL: https://kasse.example.ch
+  # Stripe Terminal location of the card readers (tml_…); empty: test mode creates one.
+  STRIPE_TERMINAL_LOCATION: ''
+  # Accounts the closing of a session is booked to (CSV and bexio, ADR-0010).
+  BOOKKEEPING_ACCOUNT_CASH: '1000'
+  BOOKKEEPING_ACCOUNT_CARD: '1090'
+  BOOKKEEPING_ACCOUNT_TWINT: '1090'
+  BOOKKEEPING_ACCOUNT_REVENUE: '3200'
+  BOOKKEEPING_ACCOUNT_ROUNDING: '3800'
+  BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE: '3800'
+  BOOKKEEPING_ACCOUNT_REFUNDS_DUE: '2000'
+  # bexio sales tax per VAT rate where several share a rate (e.g. '0=UN00'); empty: by rate.
+  BEXIO_TAX_CODES: ''

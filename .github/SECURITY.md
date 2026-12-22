@@ -28,7 +28,9 @@ days.
 
 - `overrides` in `pnpm-workspace.yaml` raise several transitive dependencies (mostly from Vendure 3.9) above the
   versions Vendure asks for, to close known vulnerabilities. On every Vendure update check whether each entry is
-  still needed and test e-mail sending in staging.
+  still needed.
+- Image vulnerabilities that cannot be fixed would be listed with a reason and an expiry date in
+  `ci/trivyignore-images.yml`; the list is empty (ADR-0011 removed the last two causes).
 - Trivy findings without a fix (Debian packages in the base images) are reported but do not fail the build.
 - Accepted Trivy configuration findings are listed with a reason in `ci/trivyignore.yml` (or inline with
   `#trivy:ignore` where only one resource is affected); every severity is enforced, LOW included.

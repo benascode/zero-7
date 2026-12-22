@@ -96,8 +96,6 @@ spec:
             # Cache of resized images (the originals live in object storage)
             - name: asset-cache
               mountPath: /app/static/assets
-            - name: email-out
-              mountPath: /app/static/email/test-emails
       volumes:
         - name: tmp
           emptyDir: {}
@@ -108,6 +106,3 @@ spec:
         - name: asset-cache
           emptyDir:
             sizeLimit: 2Gi
-        - name: email-out
-          emptyDir:
-            sizeLimit: 100Mi

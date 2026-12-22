@@ -6,6 +6,10 @@ test('catalogue, search, cart and demo checkout', async ({ page, browser, contex
   const csp = watchCsp(page);
   await page.goto(`${SHOP}/sortiment`);
   await expect(page.locator('main a[href*="/produkt/"]').first()).toBeVisible();
+  // Every card shows a photo or, without one, the drawing of its article type.
+  const cards = page.locator('main a[href*="/produkt/"]');
+  const pictured = page.locator('main a[href*="/produkt/"]:has(img, svg)');
+  expect(await pictured.count()).toBe(await cards.count());
 
   await page.goto(`${SHOP}/suche?q=Overall`);
   const hit = page.locator('main a[href*="/produkt/"]').first();

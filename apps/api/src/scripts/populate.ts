@@ -29,7 +29,7 @@ async function main() {
       const name =
         (p as { name?: string; module?: { name?: string } }).module?.name ??
         (p as { name?: string }).name;
-      return name !== 'DashboardPlugin' && name !== 'EmailPlugin';
+      return name !== 'DashboardPlugin' && name !== 'Zero7AccountMailPlugin';
     }),
   };
 

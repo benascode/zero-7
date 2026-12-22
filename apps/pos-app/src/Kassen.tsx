@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from './api/client';
-import { createPairing, createRegister, fetchRegisters, type ManagedRegister } from './api/pos';
+import { Buchhaltung } from './Buchhaltung';
+import {
+  connectReader,
+  createPairing,
+  createRegister,
+  fetchRegisters,
+  fetchSettings,
+  type ManagedRegister,
+  type PosSettings,
+} from './api/pos';
 import { locationLabel } from './pdf/stocktake-list';
 import { useI18n } from './i18n';
 import { hasCentralRegister, pairingTime, registerKind } from './registers';
@@ -18,6 +27,12 @@ export function Kassen({ active }: { active: boolean }) {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Card payments through Stripe: each register needs its reader.
+  const [settings, setSettings] = useState<PosSettings | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    fetchSettings().then(setSettings, () => setSettings(null));
+  }, [active]);
   const { t, tr, tag } = useI18n();
   // Current language for late answers; a language change does not reload the list.
   const translate = useRef(tr);
@@ -78,8 +93,34 @@ export function Kassen({ active }: { active: boolean }) {
                 <span className="block text-sm text-muted">
                   {t(registerKind(r))} · {t(locationLabel(r.location))} ·{' '}
                   {r.paired ? t('Gerät gekoppelt') : t('kein Gerät gekoppelt')}
+                  {settings?.cardPayments === 'stripe' &&
+                    ` · ${r.cardReader ? t('Kartenleser verbunden') : t('kein Kartenleser')}`}
                 </span>
               </span>
+              {settings?.cardPayments === 'stripe' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      // Test mode: a simulated reader; otherwise the code on the reader's screen.
+                      const code = settings.testMode
+                        ? undefined
+                        : window.prompt(t('Registrierungscode vom Bildschirm des Kartenlesers'));
+                      if (code === null) return;
+                      await connectReader(r.id, code);
+                      await load();
+                    })
+                  }
+                  className="min-h-11 shrink-0 rounded-xl border border-line px-3 text-sm active:bg-sand disabled:opacity-50"
+                >
+                  {r.cardReader
+                    ? t('Kartenleser ersetzen')
+                    : settings.testMode
+                      ? t('Testleser verbinden')
+                      : t('Kartenleser verbinden')}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -188,6 +229,8 @@ export function Kassen({ active }: { active: boolean }) {
           {error}
         </p>
       )}
+
+      <Buchhaltung active={active} />
     </div>
   );
 }

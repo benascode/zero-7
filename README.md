@@ -56,7 +56,7 @@ Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose
   cookie. Online payment through Stripe (cards, TWINT, Apple Pay, Google Pay in Stripe's Payment Element, no card
   data in zero-7); a demo payment for demo installations. Contact, jobs, imprint, privacy policy and terms with the
   operator details from the settings (`STORE_*`). Products appear once released (assigned to the shop channel in
-  the dashboard, ADR-0007).
+  the dashboard, ADR-0007); until a product has a photo the shop shows its own drawing of the article type.
 - **Till app** for tablets and phones (PWA): every device paired with one register by a one-time code, cash sessions with float and counted cash, barcode scanning,
   receipts with server-side prices, cash only at the central register with rounding to 5 Rappen, daily closing
   (Z report). Discounts per line or receipt (percent or francs, always with a reason; cashiers up to
@@ -65,7 +65,11 @@ Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose
   refunded with the original payment method (cash only at the central register). Receipts as an 80 mm print view
   (seller with UID, VAT code per line and VAT per rate; VAT only with a VAT number `CHE-… MWST`) and by e-mail in
   the till's language (at most three mails per receipt; the address is kept only in the event on its way – POS outbox up to 7 days, NATS stream 30 days – and in the notification delivery log); copies of
-  other registers only for store management.
+  other registers only for store management. Card on a Stripe Terminal reader per register and TWINT by QR code
+  (ADR-0009): the receipt is booked only after Stripe confirms the payment, storno and returns are paid back through
+  Stripe; with Stripe test keys a simulated reader and test cards make a free demo. Without Stripe, card and TWINT
+  are booked as paid on an external terminal. Daily closings for the books: one compound entry per session as CSV
+  and, with a bexio token, booked in bexio (ADR-0010).
 - **Stock app** in the same PWA: scan a barcode (hand scanner or the device camera), show the product, capture
   unknown products as drafts (quick capture) with own EAN-13 codes for products without a manufacturer code.
   Labels as PDF for A4 sheets (3 × 8, 70 × 37 mm: name, size/colour, price, EAN barcode) from scanned articles or a
@@ -132,7 +136,7 @@ flowchart LR
 
 ```bash
 pnpm install
-pnpm infra:up                      # PostgreSQL 19, Redis, S3 (SeaweedFS), NATS, Mailpit
+pnpm infra:up                      # PostgreSQL 19, S3 (SeaweedFS), NATS, Mailpit
 for app in api inventory notification pos; do cp apps/$app/.env.example apps/$app/.env; done
 cp apps/shop/.env.example apps/shop/.env.local
 pnpm build                         # the services run from dist/
@@ -191,6 +195,27 @@ TWINT test flow then work end to end; switching to live keys is the only change 
 Stripe account, `PAYMENT_DEMO=true` places orders without payment (refused next to live Stripe keys). After
 changing these settings, run the base data step once more (`populate.js`): it switches the payment methods of the
 shop on or off. In Kubernetes the keys come from the optional secret `zero7-stripe`.
+
+### Books of the till (bexio)
+
+Every closed session is one compound entry: cash, card and TWINT against revenue per VAT rate, rounding and the
+cash difference (ADR-0010). A session waits until Stripe has answered its refunds; a refund Stripe refuses later gets
+a correcting entry of its own. Store management downloads the entries of a day as CSV under "Kassen"; with a bexio
+token they are booked in bexio in the background, once per session.
+
+| Setting                               | Where        | Meaning                                                                  |
+| ------------------------------------- | ------------ | ------------------------------------------------------------------------ |
+| `BEXIO_TOKEN`                         | pos (secret) | bexio Personal Access Token or OAuth access token; unset: CSV only       |
+| `BOOKKEEPING_ACCOUNT_CASH`            | pos          | cash account (default `1000`)                                            |
+| `BOOKKEEPING_ACCOUNT_CARD` / `_TWINT` | pos          | clearing accounts of card and TWINT payments (default `1090`)            |
+| `BOOKKEEPING_ACCOUNT_REVENUE`         | pos          | revenue, booked per VAT rate with bexio's sales tax (default `3200`)     |
+| `BOOKKEEPING_ACCOUNT_ROUNDING`        | pos          | cash rounding (default `3800`)                                           |
+| `BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE` | pos          | counted minus expected cash (default `3800`)                             |
+| `BOOKKEEPING_ACCOUNT_REFUNDS_DUE`     | pos          | card/TWINT refunds Stripe refused, owed to the customer (default `2000`) |
+| `BEXIO_TAX_CODES`                     | pos          | bexio tax code per VAT rate where several share one (`810=UN81,0=UN00`)  |
+
+The defaults follow the Swiss SME chart of accounts: check them with the fiduciary. In Kubernetes the token comes
+from the optional secret `zero7-bexio`.
 
 ## Deployment
 
@@ -327,6 +352,9 @@ Architecture decisions are in [`docs/adr/`](docs/adr):
 | [0006](docs/adr/0006-portability-with-kubernetes.md)        | Kubernetes and open standards, OpenTofu                   |
 | [0007](docs/adr/0007-draft-and-release-through-channels.md) | Draft and release through Vendure channels                |
 | [0008](docs/adr/0008-microservices.md)                      | Services around the commerce core, NATS with outbox/inbox |
+| [0009](docs/adr/0009-card-and-twint-at-the-till.md)         | Card and TWINT at the till through Stripe                 |
+| [0010](docs/adr/0010-books-of-the-till-in-bexio.md)         | Books of the till in bexio                                |
+| [0011](docs/adr/0011-fewer-moving-parts-queue-and-mail.md)  | Job queue in PostgreSQL and own account mails             |
 
 Specifications: [`docs/spec/`](docs/spec).
 
@@ -336,6 +364,8 @@ Specifications: [`docs/spec/`](docs/spec).
   a full invoice with name and address gets it from the commerce dashboard, not from the till.
 - Docker Compose runs on one host: it scales up to that host's CPU, not beyond (see the load test reference).
 - The stock import matches variants by GTIN only: rows need a valid manufacturer or own code.
+- bexio entries are sent gross with the tax code; confirm this with a bexio test account before going live. bexio
+  Personal Access Tokens expire after 60 days (ADR-0010).
 
 ## Development
 

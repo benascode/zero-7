@@ -17,7 +17,8 @@ coverage/
 # Vendure: generated GraphQL types of the dashboard, local uploads and test e-mails
 apps/api/src/gql/
 apps/api/static/assets/
-apps/api/static/email/test-emails/
+# Mailbox of the former Vendure e-mail plugin (development): may hold account tokens.
+apps/api/static/email/
 
 # Kubernetes on-prem/OpenShift: local secret files
 kubernetes/overlays/*/secrets.env

@@ -10,20 +10,14 @@ import {
   type VendureConfig,
 } from '@vendure/core';
 import { DashboardPlugin } from '@vendure/dashboard/plugin';
-import {
-  defaultEmailHandlers,
-  EmailPlugin,
-  FileBasedTemplateLoader,
-  orderConfirmationHandler,
-} from '@vendure/email-plugin';
 import { GraphiqlPlugin } from '@vendure/graphiql-plugin';
 import { TelemetryPlugin } from '@vendure/telemetry-plugin';
-import { BullMQJobQueuePlugin } from '@vendure/job-queue-plugin/package/bullmq';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { s3AssetStorage } from './asset-storage';
 import { env, IS_DEV } from './env';
 import { CappedStockLocationStrategy } from './plugins/zero7-core/stock-location-strategy';
+import { Zero7AccountMailPlugin } from './plugins/zero7-account-mail/zero7-account-mail.plugin';
 import { Zero7CorePlugin } from './plugins/zero7-core/zero7-core.plugin';
 import { Zero7EventsPlugin } from './plugins/zero7-events/zero7-events.plugin';
 import { Zero7InventoryPlugin } from './plugins/zero7-inventory/zero7-inventory.plugin';
@@ -32,21 +26,16 @@ import { demoPaymentHandler } from './plugins/zero7-payments/demo-handler';
 
 const serverPort = env.PORT ?? env.VENDURE_SERVER_PORT;
 
-/** Job queue: Redis/BullMQ when REDIS_HOST is set, else the database (local development). */
-function jobQueuePlugin() {
-  if (env.REDIS_HOST) {
-    return BullMQJobQueuePlugin.init({
-      connection: {
-        host: env.REDIS_HOST,
-        port: env.REDIS_PORT,
-        password: env.REDIS_PASSWORD,
-        tls: env.REDIS_TLS ? {} : undefined,
-        maxRetriesPerRequest: null,
-      },
-    });
-  }
-  return DefaultJobQueuePlugin.init({ useDatabaseForBuffer: true });
-}
+/**
+ * Job queue in PostgreSQL (persists across restarts, several workers can share it): an
+ * idle queue waits for a NOTIFY instead of polling; failed jobs retry with growing pauses
+ * (2 s, 4 s, ... up to 10 min).
+ */
+const jobQueuePlugin = DefaultJobQueuePlugin.init({
+  useDatabaseForBuffer: true,
+  useNotify: true,
+  backoffStrategy: (_queue, attemptsMade) => Math.min(1000 * 2 ** attemptsMade, 600_000),
+});
 
 export const config: VendureConfig = {
   apiOptions: {
@@ -137,47 +126,9 @@ export const config: VendureConfig = {
       ...(env.ASSET_STORAGE === 's3' ? { storageStrategyFactory: s3AssetStorage() } : {}),
     }),
     DefaultSchedulerPlugin.init(),
-    jobQueuePlugin(),
+    jobQueuePlugin,
     DefaultSearchPlugin.init({ bufferUpdates: false, indexStockStatus: true }),
-    EmailPlugin.init({
-      // The mailbox route (dev mode) exists only in development; prod-like environments
-      // need SMTP or an explicit EMAIL_DISABLED (env.ts).
-      ...(IS_DEV
-        ? {
-            devMode: true as const,
-            outputPath: path.join(__dirname, '../static/email/test-emails'),
-            route: 'mailbox',
-          }
-        : !env.SMTP_HOST
-          ? { transport: { type: 'none' as const } }
-          : {
-              transport: {
-                type: 'smtp' as const,
-                host: env.SMTP_HOST,
-                port: env.SMTP_PORT,
-                // 465 = implicit TLS, otherwise STARTTLS is mandatory (no plaintext fallback).
-                secure: env.SMTP_PORT === 465,
-                requireTLS: env.SMTP_PORT !== 465,
-                tls: { minVersion: 'TLSv1.2' },
-                auth: { user: env.SMTP_USER ?? '', pass: env.SMTP_PASSWORD ?? '' },
-              },
-            }),
-      // Account mails (verification, password reset, address change) stay here: their
-      // one-time tokens must not be stored in the event stream. Order confirmations are
-      // sent by the notification service from commerce.order.placed (ADR-0008).
-      handlers: defaultEmailHandlers.filter((h) => h !== orderConfirmationHandler),
-      templateLoader: new FileBasedTemplateLoader(
-        path.join(__dirname, '../static/email/templates'),
-      ),
-      globalTemplateVars: {
-        fromAddress: env.EMAIL_FROM,
-        verifyEmailAddressUrl: `${env.SHOP_URL}/konto/verifizieren`,
-        passwordResetUrl: `${env.SHOP_URL}/konto/passwort-zuruecksetzen`,
-        changeEmailAddressUrl: `${env.SHOP_URL}/konto/email-bestaetigen`,
-        adminPasswordResetUrl: `${env.PUBLIC_API_URL}/dashboard/reset-password`,
-        adminInviteUrl: `${env.PUBLIC_API_URL}/dashboard/accept-invite`,
-      },
-    }),
+    Zero7AccountMailPlugin,
     DashboardPlugin.init({
       route: 'dashboard',
       appDir: IS_DEV

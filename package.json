@@ -15,8 +15,8 @@
     "test": "turbo run test",
     "format": "prettier --config lint/prettierrc.json --ignore-path .gitignore --ignore-path lint/prettierignore --write .",
     "format:check": "prettier --config lint/prettierrc.json --ignore-path .gitignore --ignore-path lint/prettierignore --check .",
-    "infra:up": "docker compose -f docker-compose/compose.dev.yml up -d",
-    "infra:down": "docker compose -f docker-compose/compose.dev.yml down",
+    "infra:up": "docker compose -f docker-compose/compose.dev.yml up -d --remove-orphans",
+    "infra:down": "docker compose -f docker-compose/compose.dev.yml down --remove-orphans",
     "db:populate": "pnpm --filter @zero7/api populate",
     "db:migrate": "pnpm --filter @zero7/inventory --filter @zero7/notification --filter @zero7/pos migrate"
   },

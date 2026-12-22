@@ -28,7 +28,7 @@ Constraints that stay:
 | Service           | Responsibility                                                                                                                                                                                                  | Owns (source of truth)                                                                                                   | Tech               |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------ |
 | `commerce`        | Vendure server: catalogue, product capture (scan, drafts, release), cart, checkout, orders, customers, payments, admin API                                                                                      | products, variants, prices, GTINs, orders, customers; the **saleable** stock per location that Vendure allocates against | Vendure 3 / NestJS |
-| `commerce-worker` | Vendure job queue (search index, e-mail jobs until `notification` takes over, imports)                                                                                                                          | - (uses the `commerce` database)                                                                                         | Vendure worker     |
+| `commerce-worker` | Vendure job queue (search index, account e-mails, imports)                                                                                                                                                      | - (uses the `commerce` database)                                                                                         | Vendure worker     |
 | `inventory`       | goods receipts, transfers shop <-> store room, stocktakes, stock corrections with reason, purchase prices, suppliers, moving-average valuation, reorder and refill lists, clarification list for negative stock | stock **movements** and valuation; it computes the stock per location and pushes it to `commerce`                        | NestJS             |
 | `pos`             | cash register sessions, receipts, cash journal (append-only), daily closing                                                                                                                                     | sessions, receipts, journal                                                                                              | NestJS             |
 | `notification`    | e-mails from events: order confirmation, reorder notice, later click & collect ready (account mails stay in `commerce`, see below)                                                                              | delivery log only                                                                                                        | NestJS             |
@@ -94,15 +94,16 @@ Constraints that stay:
    outbox/inbox library in `packages/messaging`, `commerce` publishes order events.
 2. `inventory`: move goods receipt, transfer, stocktake, valuation and suppliers out of the
    `zero7-inventory` plugin; product capture and GTIN lookup stay in `commerce`.
-3. `notification`: order confirmations and reorder notices from events; the Vendure e-mail plugin
-   keeps only the account mails (see below).
+3. `notification`: order confirmations and reorder notices from events; the account mails stay
+   in `commerce` (see below).
 4. `pos`: sessions, receipts and journal as a service; the PWA talks to it.
 
 ## Notes
 
 - **Account mails stay in `commerce` (2026-12-15).** E-mail verification, password reset and address
   change carry one-time tokens. Sent through the event bus, the tokens would be stored in the
-  `COMMERCE` stream for its whole retention (30 days). The Vendure e-mail plugin sends them directly;
+  `COMMERCE` stream for its whole retention (30 days). The commerce worker sends them directly (own
+  plugin since ADR-0011);
   `notification` handles the business mails, which carry no secrets.
 - **No addresses on the bus.** `commerce.order.placed` carries the line names, prices, shipping and
   total for the confirmation, but no postal address.

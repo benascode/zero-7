@@ -1,13 +1,16 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
+  BadGatewayException,
   ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createEvent, type ReceiptDocument } from '@zero7/contracts';
+import { correctionReference, sessionReference } from './bookkeeping.js';
 import {
   exceedsDiscountLimit,
   refundAmount,
@@ -18,6 +21,20 @@ import {
 } from '@zero7/shared';
 import { enqueue, type Sql } from '@zero7/messaging';
 import type { Db } from '@zero7/service-kit';
+import Stripe from 'stripe';
+import {
+  CardPayments,
+  declineOf,
+  readerRefused,
+  readerWork,
+  cardDetails,
+  stateOf,
+  verifyIntent,
+  type CardDetails,
+  type CardMethod,
+  type PaymentState,
+  type StripeApi,
+} from './card-payments.js';
 import type { Catalog } from './catalog.js';
 import type { Env } from './env.js';
 import { entryHash, GENESIS_HASH, verifyChain, type JournalKind } from './journal.js';
@@ -32,7 +49,7 @@ import {
   type VatLine,
 } from './receipt.js';
 import { receiptDocument, type StoreInfo } from './receipt-document.js';
-import { CATALOG, DB, ENV } from './tokens.js';
+import { CATALOG, DB, ENV, PAYMENTS } from './tokens.js';
 
 export interface Register {
   id: string;
@@ -41,6 +58,45 @@ export interface Register {
   location: 'shop' | 'storeroom';
   /** A device is paired with the register (spec A2). */
   paired: boolean;
+  /** A Stripe Terminal reader is connected (card payments through Stripe). */
+  cardReader: boolean;
+}
+
+/** A card/TWINT sale as priced when its payment started; booked from it once paid. */
+type SaleSnapshot = ReturnType<typeof receiptTotals> & {
+  reason?: string;
+  receiptDiscount?: Discount;
+  location: 'shop' | 'storeroom';
+  createdBy: string;
+};
+
+interface CardPaymentRow {
+  receipt_id: string;
+  session_id: string;
+  register_id: string;
+  reader_id: string | null;
+  method: CardMethod;
+  amount_rappen: number;
+  intent_id: string;
+  sale: SaleSnapshot;
+  status: 'pending' | 'booked' | 'failed';
+  error: string | null;
+}
+
+/** Stripe refund of a counter-receipt: pending until Stripe reports it done or failed. */
+export type RefundStatus = 'pending' | 'succeeded' | 'failed';
+
+/** A sale as the till sends it, for the receipt and for starting its card payment. */
+export interface SaleInput {
+  id: string;
+  sessionId: string;
+  payment: PaymentMethod;
+  expectedTotalRappen: number;
+  lines: { variantId: string; quantity: number; discount?: Discount }[];
+  /** Discount on the whole receipt, after the line discounts. */
+  discount?: Discount;
+  /** Required with any discount. */
+  reason?: string;
 }
 
 /** Pairing codes: unambiguous characters only (no 0/O, 1/I/L). */
@@ -76,6 +132,12 @@ export interface Receipt {
   receiptDiscount?: Discount;
   /** The seller as on the day of the receipt (receipts since migration 0004). */
   store?: StoreInfo;
+  /** Card/TWINT through Stripe: the PaymentIntent of the sale. */
+  paymentRef?: string;
+  /** Card on a Stripe reader: what a card receipt must show (EMV application, AID, …). */
+  card?: CardDetails;
+  /** Counter-receipts of Stripe payments: the state of the refund (not stored on the receipt). */
+  refundStatus?: RefundStatus;
   createdBy: string;
   createdAt: string;
 }
@@ -163,6 +225,8 @@ interface ReceiptRow {
   reason: string | null;
   receipt_discount: Discount | null;
   store: StoreInfo | null;
+  payment_ref: string | null;
+  card: CardDetails | null;
   created_by: string;
   created_at: Date;
 }
@@ -184,6 +248,8 @@ function receiptOf(r: ReceiptRow): Receipt {
     ...(r.reason && { reason: r.reason }),
     ...(r.receipt_discount && { receiptDiscount: r.receipt_discount }),
     ...(r.store && { store: r.store }),
+    ...(r.payment_ref && { paymentRef: r.payment_ref }),
+    ...(r.card && { card: r.card }),
     createdBy: r.created_by,
     createdAt: r.created_at.toISOString(),
   };
@@ -197,6 +263,12 @@ const isUniqueViolation = (err: unknown, constraint?: string) => {
 
 /** Per variant and receipt; keeps totals far below the integer columns. */
 const MAX_LINE_QUANTITY = 1000;
+/** A card/TWINT payment no till settled within this time is cancelled in the background. */
+const PAYMENT_ABANDONED_MINUTES = 30;
+/** Stripe may report a refund failed weeks after it succeeded (up to 30 days): checked this long. */
+const REFUND_RECHECK_DAYS = 35;
+/** Tries (200 ms apart) for a reader another request is working with. */
+const READER_LOCK_ATTEMPTS = 25;
 /** Mails of one receipt: enough for a typo and a second address, not for bulk mail. */
 const MAX_EMAILS_PER_RECEIPT = 3;
 
@@ -272,6 +344,35 @@ export function isSameRefund(
   );
 }
 
+/** Units and discounts per article of a sale, with the rules for discounts. */
+function saleShape(input: Pick<SaleInput, 'lines' | 'discount' | 'reason'>) {
+  const quantities = quantitiesOf(input.lines);
+  const discounts = new Map<string, Discount>();
+  for (const l of input.lines) {
+    if (l.discount) discounts.set(l.variantId, l.discount);
+  }
+  // Same article on two lines: one discount could not tell which units it is for.
+  if (discounts.size > 0 && quantities.size !== input.lines.length) {
+    throw new UnprocessableEntityException('a discounted article can only be on one line');
+  }
+  const discounted = discounts.size > 0 || input.discount !== undefined;
+  if (discounted && !input.reason?.trim()) {
+    throw new UnprocessableEntityException('a discount needs a reason');
+  }
+  return { quantities, discounts, discounted };
+}
+
+/** Stripe refused a request: its message for invalid requests, otherwise a gateway error. */
+function stripeFailure(err: unknown, what: string): Error {
+  if (err instanceof Stripe.errors.StripeInvalidRequestError) {
+    return new UnprocessableEntityException(`${what}: ${err.message}`);
+  }
+  if (err instanceof Stripe.errors.StripeCardError) {
+    return new UnprocessableEntityException(`${what}: ${err.message}`);
+  }
+  return new BadGatewayException(`${what}: payment provider not reachable`);
+}
+
 function quantitiesOf(lines: readonly { variantId: string; quantity: number }[]) {
   const sum = new Map<string, number>();
   for (const l of lines) sum.set(l.variantId, (sum.get(l.variantId) ?? 0) + l.quantity);
@@ -292,6 +393,8 @@ function eventLines(lines: readonly ReceiptLine[]) {
 
 @Injectable()
 export class PosService {
+  private readonly log = new Logger('Pos');
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(ENV)
@@ -304,8 +407,12 @@ export class PosService {
       | 'STORE_UID'
       | 'STORE_PHONE'
       | 'STORE_EMAIL'
+      | 'STRIPE_TERMINAL_LOCATION'
+      | 'BEXIO_TOKEN'
+      | 'POS_PUBLIC_URL'
     >,
     @Inject(CATALOG) private readonly catalog: Catalog,
+    @Inject(PAYMENTS) private readonly payments: CardPayments,
   ) {}
 
   async registers(): Promise<Register[]> {
@@ -319,8 +426,10 @@ export class PosService {
       cash_drawer: boolean;
       location: Register['location'];
       paired_at: Date | null;
+      stripe_reader_id: string | null;
     }>(
-      `SELECT "id", "name", "cash_drawer", "location", "paired_at" FROM "register" ${where} ORDER BY "name"`,
+      `SELECT "id", "name", "cash_drawer", "location", "paired_at", "stripe_reader_id"
+         FROM "register" ${where} ORDER BY "name"`,
       params,
     );
     return rows.map((r) => ({
@@ -329,11 +438,12 @@ export class PosService {
       cashDrawer: r.cash_drawer,
       location: r.location,
       paired: r.paired_at !== null,
+      cardReader: r.stripe_reader_id !== null,
     }));
   }
 
-  async createRegister(input: Omit<Register, 'id' | 'paired'>): Promise<Register> {
-    const register = { id: randomUUID(), ...input, paired: false };
+  async createRegister(input: Omit<Register, 'id' | 'paired' | 'cardReader'>): Promise<Register> {
+    const register = { id: randomUUID(), ...input, paired: false, cardReader: false };
     try {
       await this.db.transaction((tx) =>
         tx.query(
@@ -473,17 +583,7 @@ export class PosService {
    * The sale fails if the total differs from the one shown at the till (price change).
    */
   async createReceipt(
-    input: {
-      id: string;
-      sessionId: string;
-      payment: PaymentMethod;
-      expectedTotalRappen: number;
-      lines: { variantId: string; quantity: number; discount?: Discount }[];
-      /** Discount on the whole receipt, after the line discounts. */
-      discount?: Discount;
-      /** Required with any discount. */
-      reason?: string;
-    },
+    input: SaleInput,
     staffId: string,
     credentials: Record<string, string>,
     deviceRegisterId: string,
@@ -493,19 +593,7 @@ export class PosService {
     await this.db.transaction((tx) =>
       this.assertSessionOnDevice(tx, input.sessionId, deviceRegisterId),
     );
-    const quantities = quantitiesOf(input.lines);
-    const discounts = new Map<string, Discount>();
-    for (const l of input.lines) {
-      if (l.discount) discounts.set(l.variantId, l.discount);
-    }
-    // Same article on two lines: one discount could not tell which units it is for.
-    if (discounts.size > 0 && quantities.size !== input.lines.length) {
-      throw new UnprocessableEntityException('a discounted article can only be on one line');
-    }
-    const discounted = discounts.size > 0 || input.discount !== undefined;
-    if (discounted && !input.reason?.trim()) {
-      throw new UnprocessableEntityException('a discount needs a reason');
-    }
+    const { quantities, discounts, discounted } = saleShape(input);
     const replay = (stored: Receipt): Receipt => {
       if (
         !isSameSale(
@@ -528,67 +616,25 @@ export class PosService {
     if (existing) {
       return replay(existing);
     }
-    if ([...quantities.values()].some((q) => q > MAX_LINE_QUANTITY)) {
-      throw new UnprocessableEntityException('quantity too high');
+    // With Stripe a card/TWINT receipt is booked by its payment (paymentState), and a
+    // receipt id that started a payment is never booked another way.
+    if (this.payments.enabled) {
+      const payment = await this.cardPayment(input.id);
+      if (payment) {
+        throw payment.status === 'pending'
+          ? new ConflictException('payment is still running')
+          : new ConflictException('receipt id already used');
+      }
+      if (input.payment !== 'cash') {
+        throw new UnprocessableEntityException('card payments run through the payment provider');
+      }
     }
 
     try {
-      const variants = await this.catalog.variants([...quantities.keys()], credentials);
-      const lines = [...quantities].map(([variantId, quantity]) => {
-        const v = variants.get(variantId);
-        if (!v) throw new UnprocessableEntityException(`unknown variant ${variantId}`);
-        const discount = discounts.get(variantId);
-        return { ...v, quantity, ...(discount && { discount }) };
-      });
+      const lines = await this.saleLines(quantities, discounts, credentials);
       return await this.db.transaction(async (tx) => {
-        const [session] = await tx.query<SessionRow & { cash_drawer: boolean; location: string }>(
-          `SELECT s."id", s."closed_at", r."cash_drawer", r."location"
-             FROM "cash_session" s JOIN "register" r ON r."id" = s."register_id"
-            WHERE s."id" = $1 FOR SHARE OF s`,
-          [input.sessionId],
-        );
-        if (!session) throw new NotFoundException('session not found');
-        if (session.closed_at) throw new ConflictException('session is closed');
-
-        let totals;
-        try {
-          totals = receiptTotals(
-            lines,
-            input.payment,
-            { cashDrawer: session.cash_drawer },
-            input.discount,
-          );
-        } catch (err) {
-          if (err instanceof ReceiptRuleError) throw new UnprocessableEntityException(err.message);
-          throw err;
-        }
-        const limitBp = Math.round(this.env.POS_DISCOUNT_LIMIT_PERCENT * 100);
-        if (
-          !unlimitedDiscount &&
-          totals.discountRappen > 0 &&
-          exceedsDiscountLimit(
-            {
-              lines: totals.lines.map((l) => ({
-                grossRappen: l.unitPriceRappen * l.quantity,
-                lineDiscountRappen: l.lineDiscountRappen ?? 0,
-                receiptDiscountRappen: l.receiptDiscountRappen ?? 0,
-                netRappen: lineNet(l),
-              })),
-              grossRappen: totals.totalRappen + totals.discountRappen,
-              discountRappen: totals.discountRappen,
-              totalRappen: totals.totalRappen,
-            },
-            limitBp,
-          )
-        ) {
-          throw new UnprocessableEntityException('discount above the limit needs store management');
-        }
-        if (totals.totalRappen + totals.discountRappen > MAX_RECEIPT_RAPPEN) {
-          throw new UnprocessableEntityException('receipt total too high');
-        }
-        if (totals.totalRappen !== input.expectedTotalRappen) {
-          throw new ConflictException('prices have changed');
-        }
+        await this.claimReceiptId(tx, input.id);
+        const { session, totals } = await this.priceSale(tx, input, lines, unlimitedDiscount);
         const { lines: booked, ...amounts } = totals;
         const receipt = await this.insertReceipt(tx, {
           id: input.id,
@@ -624,6 +670,967 @@ export class PosService {
     }
   }
 
+  /** Current prices of the sale's articles (staff credentials: the catalogue as admin). */
+  private async saleLines(
+    quantities: Map<string, number>,
+    discounts: Map<string, Discount>,
+    credentials: Record<string, string>,
+  ) {
+    if ([...quantities.values()].some((q) => q > MAX_LINE_QUANTITY)) {
+      throw new UnprocessableEntityException('quantity too high');
+    }
+    const variants = await this.catalog.variants([...quantities.keys()], credentials);
+    return [...quantities].map(([variantId, quantity]) => {
+      const v = variants.get(variantId);
+      if (!v) throw new UnprocessableEntityException(`unknown variant ${variantId}`);
+      const discount = discounts.get(variantId);
+      return { ...v, quantity, ...(discount && { discount }) };
+    });
+  }
+
+  /**
+   * Totals of a sale in its open session, with every rule a receipt must meet (discount
+   * limit, maximum, the total the till showed); the same for the receipt and its payment.
+   */
+  private async priceSale(
+    tx: Sql,
+    input: SaleInput,
+    lines: Awaited<ReturnType<PosService['saleLines']>>,
+    unlimitedDiscount: boolean,
+  ) {
+    const [session] = await tx.query<SessionRow & { cash_drawer: boolean; location: string }>(
+      `SELECT s."id", s."closed_at", r."cash_drawer", r."location"
+             FROM "cash_session" s JOIN "register" r ON r."id" = s."register_id"
+            WHERE s."id" = $1 FOR SHARE OF s`,
+      [input.sessionId],
+    );
+    if (!session) throw new NotFoundException('session not found');
+    if (session.closed_at) throw new ConflictException('session is closed');
+
+    let totals;
+    try {
+      totals = receiptTotals(
+        lines,
+        input.payment,
+        { cashDrawer: session.cash_drawer },
+        input.discount,
+      );
+    } catch (err) {
+      if (err instanceof ReceiptRuleError) throw new UnprocessableEntityException(err.message);
+      throw err;
+    }
+    const limitBp = Math.round(this.env.POS_DISCOUNT_LIMIT_PERCENT * 100);
+    if (
+      !unlimitedDiscount &&
+      totals.discountRappen > 0 &&
+      exceedsDiscountLimit(
+        {
+          lines: totals.lines.map((l) => ({
+            grossRappen: l.unitPriceRappen * l.quantity,
+            lineDiscountRappen: l.lineDiscountRappen ?? 0,
+            receiptDiscountRappen: l.receiptDiscountRappen ?? 0,
+            netRappen: lineNet(l),
+          })),
+          grossRappen: totals.totalRappen + totals.discountRappen,
+          discountRappen: totals.discountRappen,
+          totalRappen: totals.totalRappen,
+        },
+        limitBp,
+      )
+    ) {
+      throw new UnprocessableEntityException('discount above the limit needs store management');
+    }
+    if (totals.totalRappen + totals.discountRappen > MAX_RECEIPT_RAPPEN) {
+      throw new UnprocessableEntityException('receipt total too high');
+    }
+    if (totals.totalRappen !== input.expectedTotalRappen) {
+      throw new ConflictException('prices have changed');
+    }
+    return { session, totals };
+  }
+
+  /**
+   * Closing a session settles its running card/TWINT payments: paid ones are booked, the
+   * others cancelled (also those of a lost device). Without Stripe they cannot be checked.
+   */
+  private async settleRunningPayments(sessionId: string, deviceRegisterId: string) {
+    if (!this.payments.enabled) return;
+    const running = await this.db.transaction((tx) =>
+      tx.query<{ receipt_id: string }>(
+        `SELECT "receipt_id" FROM "card_payment"
+          WHERE "session_id" = $1 AND "register_id" = $2 AND "status" = 'pending'`,
+        [sessionId, deviceRegisterId],
+      ),
+    );
+    for (const { receipt_id: id } of running) {
+      const state = await this.paymentState(id, deviceRegisterId);
+      if (state.status === 'pending') await this.cancelPayment(id, deviceRegisterId);
+    }
+    // Refunds reserved but not sent (e.g. the device was lost before the answer).
+    const refunds = await this.db.transaction((tx) =>
+      tx.query<{ receipt_id: string }>(
+        `SELECT f."receipt_id" FROM "card_refund" f
+           JOIN "receipt" r ON r."id" = f."receipt_id"
+           JOIN "cash_session" s ON s."id" = r."session_id"
+          WHERE r."session_id" = $1 AND s."register_id" = $2
+            AND f."status" = 'pending' AND f."stripe_refund_id" IS NULL`,
+        [sessionId, deviceRegisterId],
+      ),
+    );
+    for (const { receipt_id: id } of refunds) await this.settleRefund(id);
+  }
+
+  /**
+   * Background settling (every replica runs it, one at a time): payments no till asks
+   * about any more are booked or, after PAYMENT_ABANDONED_MINUTES, cancelled; refunds are
+   * sent or asked about; refunds that succeeded are checked again for some days, as Stripe
+   * may still report them failed. Every step is idempotent; failures wait for the next run.
+   */
+  async sweepPayments(now = new Date()): Promise<void> {
+    if (!this.payments.enabled) return;
+    await this.db.transaction(async (lock) => {
+      const [lockRow] = await lock.query<{ got: boolean }>(
+        `SELECT pg_try_advisory_xact_lock(hashtext('zero7-pos-sweep')) AS "got"`,
+      );
+      if (!lockRow?.got) return;
+      const payments = await this.db.transaction((tx) =>
+        tx.query<{ receipt_id: string; register_id: string; old: boolean }>(
+          `SELECT "receipt_id", "register_id",
+                  "created_at" < $1::timestamptz - make_interval(mins => $2) AS "old"
+             FROM "card_payment"
+            WHERE "status" = 'pending' AND "created_at" < $1::timestamptz - interval '2 minutes'
+            ORDER BY "created_at" LIMIT 100`,
+          [now.toISOString(), PAYMENT_ABANDONED_MINUTES],
+        ),
+      );
+      for (const p of payments) {
+        await this.quietly(`payment ${p.receipt_id}`, async () => {
+          const state = await this.paymentState(p.receipt_id, p.register_id);
+          if (state.status === 'pending' && p.old) {
+            await this.cancelPayment(p.receipt_id, p.register_id);
+          }
+        });
+      }
+      const refunds = await this.db.transaction((tx) =>
+        tx.query<{
+          receipt_id: string;
+          intent_id: string;
+          amount_rappen: number;
+          stripe_refund_id: string | null;
+          status: RefundStatus;
+        }>(
+          `SELECT "receipt_id", "intent_id", "amount_rappen", "stripe_refund_id", "status"
+             FROM "card_refund"
+            WHERE ("status" = 'pending' AND "updated_at" < $1::timestamptz - interval '1 minute')
+               OR ("status" = 'succeeded' AND "stripe_refund_id" IS NOT NULL
+                   AND "succeeded_at" > $1::timestamptz - make_interval(days => $2)
+                   AND ("checked_at" IS NULL OR "checked_at" < $1::timestamptz - interval '6 hours'))
+            ORDER BY "updated_at" LIMIT 100`,
+          [now.toISOString(), REFUND_RECHECK_DAYS],
+        ),
+      );
+      for (const r of refunds) {
+        await this.quietly(`refund ${r.receipt_id}`, async () => {
+          try {
+            await this.sendRefund(r.receipt_id, r);
+          } catch (err) {
+            // To the back of the queue: others are not held up by this one.
+            await this.db.transaction((tx) =>
+              tx.query(
+                `UPDATE "card_refund" SET "updated_at" = now(), "checked_at" = now()
+                  WHERE "receipt_id" = $1`,
+                [r.receipt_id],
+              ),
+            );
+            throw err;
+          }
+        });
+      }
+    });
+  }
+
+  private async quietly(what: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (err) {
+      this.log.warn(`settling ${what}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Card and TWINT through Stripe, and in test mode with a simulated reader. */
+  paymentSettings(): { cardPayments: 'stripe' | 'external'; testMode: boolean } {
+    return {
+      cardPayments: this.payments.enabled ? 'stripe' : 'external',
+      testMode: this.payments.enabled && this.payments.testMode,
+    };
+  }
+
+  /**
+   * Starts the card (reader) or TWINT (QR code) payment of a sale. The sale is priced and
+   * stored now; once Stripe reports the payment, the pos service books the receipt from
+   * this snapshot (paymentState), so a price change or a lost answer cannot lose a paid
+   * sale. The device's receipt id makes it idempotent: sending again returns the payment.
+   */
+  async startPayment(
+    input: SaleInput,
+    staffId: string,
+    credentials: Record<string, string>,
+    deviceRegisterId: string,
+    unlimitedDiscount = false,
+  ): Promise<PaymentState> {
+    // One start per receipt id at a time (all replicas): a retry while the first request
+    // still prices and creates the intent waits for it and then finds its payment, instead
+    // of pricing again (and failing on a price change while the first one charges).
+    return this.db.transaction(async (tx) => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `zero7-pos-start:${input.id.toLowerCase()}`,
+      ]);
+      return this.startPaymentLocked(
+        input,
+        staffId,
+        credentials,
+        deviceRegisterId,
+        unlimitedDiscount,
+      );
+    });
+  }
+
+  private async startPaymentLocked(
+    input: SaleInput,
+    staffId: string,
+    credentials: Record<string, string>,
+    deviceRegisterId: string,
+    unlimitedDiscount: boolean,
+  ): Promise<PaymentState> {
+    if (!this.payments.enabled) {
+      throw new UnprocessableEntityException('card payments are not configured');
+    }
+    const method = input.payment;
+    if (method === 'cash') throw new UnprocessableEntityException('cash needs no payment');
+    await this.db.transaction((tx) =>
+      this.assertSessionOnDevice(tx, input.sessionId, deviceRegisterId),
+    );
+    const { quantities, discounts, discounted } = saleShape(input);
+    const reason = discounted ? input.reason?.trim() : undefined;
+    const known = await this.cardPayment(input.id);
+    if (known) {
+      if (
+        known.register_id !== deviceRegisterId ||
+        !isSameSale(
+          { ...known.sale, sessionId: known.session_id, payment: known.method },
+          input.sessionId,
+          method,
+          quantities,
+          input.expectedTotalRappen,
+          discounts,
+          reason,
+          input.discount,
+        )
+      ) {
+        throw new ConflictException('receipt id already used');
+      }
+      return this.paymentState(input.id, deviceRegisterId);
+    }
+    const existing = await this.receiptById(input.id);
+    if (existing) {
+      // A fully discounted sale is booked without a payment: its retry gets the receipt.
+      if (
+        existing.payableRappen === 0 &&
+        !existing.paymentRef &&
+        isSameSale(
+          existing,
+          input.sessionId,
+          method,
+          quantities,
+          input.expectedTotalRappen,
+          discounts,
+          reason,
+          input.discount,
+        )
+      ) {
+        return {
+          receiptId: input.id,
+          method,
+          amountRappen: 0,
+          status: 'succeeded',
+          ...(await this.booked(input.id)),
+        };
+      }
+      throw new ConflictException('receipt id already used');
+    }
+
+    const lines = await this.saleLines(quantities, discounts, credentials);
+    const { sale, register } = await this.db.transaction(async (tx) => {
+      const { session, totals } = await this.priceSale(tx, input, lines, unlimitedDiscount);
+      const [reg] = await tx.query<{ name: string; stripe_reader_id: string | null }>(
+        `SELECT "name", "stripe_reader_id" FROM "register" WHERE "id" = $1`,
+        [deviceRegisterId],
+      );
+      const snapshot: SaleSnapshot = {
+        ...totals,
+        ...(reason && { reason }),
+        ...(input.discount && { receiptDiscount: input.discount }),
+        location: session.location as SaleSnapshot['location'],
+        createdBy: staffId,
+      };
+      // The receipt is booked after the money is taken: what could stop it is checked now.
+      try {
+        createEvent('pos.receipt.completed', 'pos', {
+          receiptNumber: '2000-000001',
+          sessionId: input.sessionId,
+          location: snapshot.location,
+          lines: eventLines(totals.lines),
+          totalRappen: totals.payableRappen,
+          payment: method,
+        });
+      } catch {
+        throw new UnprocessableEntityException('sale cannot be booked');
+      }
+      return { sale: snapshot, register: reg };
+    });
+    const amount = sale.payableRappen;
+    // Nothing to pay (fully discounted): booked at once, no payment at Stripe.
+    if (amount === 0) {
+      const raced = await this.db.transaction(async (tx) => {
+        await this.claimReceiptId(tx, input.id);
+        // A concurrent retry booked it meanwhile: compared on the known path.
+        const [booked] = await tx.query(`SELECT 1 FROM "receipt" WHERE "id" = $1`, [input.id]);
+        if (booked) return true;
+        const [open] = await tx.query(
+          `SELECT 1 FROM "cash_session" WHERE "id" = $1 AND "closed_at" IS NULL FOR SHARE`,
+          [input.sessionId],
+        );
+        if (!open) throw new ConflictException('session is closed');
+        await this.bookSnapshot(tx, input.id, input.sessionId, method, sale);
+        return false;
+      });
+      if (raced) {
+        return this.startPaymentLocked(
+          input,
+          staffId,
+          credentials,
+          deviceRegisterId,
+          unlimitedDiscount,
+        );
+      }
+      return {
+        receiptId: input.id,
+        method,
+        amountRappen: 0,
+        status: 'succeeded',
+        ...(await this.booked(input.id)),
+      };
+    }
+    const readerId = register?.stripe_reader_id ?? null;
+    if (method === 'card' && !readerId) {
+      throw new UnprocessableEntityException('no card reader at this register');
+    }
+    if (method === 'twint' && !this.env.POS_PUBLIC_URL) {
+      throw new UnprocessableEntityException('TWINT needs POS_PUBLIC_URL');
+    }
+
+    const stripe = this.payments.stripe();
+    let intent: Stripe.PaymentIntent;
+    try {
+      intent = await stripe.paymentIntents.create(
+        {
+          amount,
+          currency: 'chf',
+          capture_method: 'automatic',
+          description: `zero-7 ${register?.name ?? 'till'}`,
+          metadata: {
+            zero7ReceiptId: input.id,
+            zero7SessionId: input.sessionId,
+            zero7RegisterId: deviceRegisterId,
+          },
+          ...(method === 'card'
+            ? { allowed_payment_method_types: ['card_present'] }
+            : {
+                allowed_payment_method_types: ['twint'],
+                payment_method_data: { type: 'twint' },
+                confirm: true,
+                // Own page: drops the client secret Stripe appends from the address bar.
+                return_url: `${this.env.POS_PUBLIC_URL}/paid.html`,
+              }),
+        },
+        // One intent per receipt id: a retry after a lost answer gets the same one.
+        { idempotencyKey: `zero7-pos-sale:${input.id}` },
+      );
+    } catch (err) {
+      if (err instanceof Stripe.errors.StripeIdempotencyError) {
+        throw new ConflictException('receipt id already used');
+      }
+      throw stripeFailure(err, 'payment not started');
+    }
+    // Under the session lock: a session closed meanwhile takes no payment (closing waits
+    // for running payments, see closeSession).
+    const inserted = await this.db.transaction(async (tx) => {
+      const free = await this.claimReceiptId(tx, input.id, true);
+      // A concurrent start with this id won (same intent, same key): never cancel it here.
+      const [winner] = await tx.query(`SELECT 1 FROM "card_payment" WHERE "receipt_id" = $1`, [
+        input.id,
+      ]);
+      if (winner) return [];
+      const [open] = await tx.query(
+        `SELECT 1 FROM "cash_session" WHERE "id" = $1 AND "closed_at" IS NULL FOR SHARE`,
+        [input.sessionId],
+      );
+      if (!open || !free) {
+        // Session closed meanwhile, or a cash sale or refund took the id: the intent is
+        // this request's alone.
+        await this.cancelIntent(intent.id);
+        throw new ConflictException(!open ? 'session is closed' : 'receipt id already used');
+      }
+      return tx.query(
+        `INSERT INTO "card_payment" ("receipt_id", "session_id", "register_id", "reader_id",
+           "method", "amount_rappen", "intent_id", "sale")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING RETURNING 1`,
+        [
+          input.id,
+          input.sessionId,
+          deviceRegisterId,
+          readerId,
+          method,
+          amount,
+          intent.id,
+          JSON.stringify(sale),
+        ],
+      );
+    });
+    if (inserted.length === 0) {
+      // A concurrent start with the same id won: compare it with this sale (known path).
+      return this.startPaymentLocked(
+        input,
+        staffId,
+        credentials,
+        deviceRegisterId,
+        unlimitedDiscount,
+      );
+    }
+    if (method === 'card') {
+      try {
+        await this.dispatch(readerId!, intent.id, input.id, true);
+      } catch (err) {
+        // The reader refused (offline, busy): this attempt is over, the till may start again.
+        // If the intent cannot be cancelled the payment stays open (state, send again).
+        if (await this.cancelIntent(intent.id)) {
+          await this.closePayment(input.id, 'reader');
+          throw err;
+        }
+      }
+    }
+    return this.paymentState(input.id, deviceRegisterId);
+  }
+
+  /**
+   * One receipt id, one use: a sale, a card payment or a counter-receipt, serialized per id
+   * (transaction lock). For a payment: false when a receipt has the id. Otherwise refused
+   * when a card payment has it.
+   */
+  private async claimReceiptId(tx: Sql, id: string, forPayment = false): Promise<boolean> {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`zero7-pos-receipt:${id}`]);
+    if (forPayment) {
+      const [receipt] = await tx.query(`SELECT 1 FROM "receipt" WHERE "id" = $1`, [id]);
+      return !receipt;
+    }
+    const [payment] = await tx.query<{ status: string }>(
+      `SELECT "status" FROM "card_payment" WHERE "receipt_id" = $1`,
+      [id],
+    );
+    if (payment) {
+      throw new ConflictException(
+        payment.status === 'pending' ? 'payment is still running' : 'receipt id already used',
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Sends the intent to the reader. A reader that refused (offline, busy) leaves the
+   * payment for another try; a timeout may still have reached it (the state shows it).
+   */
+  private async dispatch(readerId: string, intentId: string, receiptId: string, first: boolean) {
+    await this.withReader(readerId, async () => {
+      try {
+        await this.payments.stripe().terminal.readers.processPaymentIntent(
+          readerId,
+          { payment_intent: intentId, process_config: { skip_tipping: true } },
+          // The first dispatch once per receipt; "send again" is a new attempt on purpose.
+          first ? { idempotencyKey: `zero7-pos-reader:${receiptId}` } : undefined,
+        );
+      } catch (err) {
+        if (readerRefused(err)) throw stripeFailure(err, 'card reader');
+        // Timeout or connection error: the reader may have it; the state tells.
+      }
+    });
+  }
+
+  /**
+   * Reader actions one at a time across all pos replicas (transaction lock in the shared
+   * database): checking whose action the reader runs and acting on it cannot interleave
+   * with the next payment's start.
+   */
+  private async withReader<T>(readerId: string, work: () => Promise<T>): Promise<T> {
+    // Tried, not waited for: a waiting request would hold a pooled connection meanwhile.
+    for (let attempt = 0; attempt < READER_LOCK_ATTEMPTS; attempt++) {
+      const done = await this.db.transaction(async (tx) => {
+        const [lock] = await tx.query<{ got: boolean }>(
+          `SELECT pg_try_advisory_xact_lock(hashtext($1)) AS "got"`,
+          [`zero7-pos-reader:${readerId}`],
+        );
+        return lock?.got ? { value: await work() } : null;
+      });
+      if (done) return done.value;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new ConflictException('card reader is busy');
+  }
+
+  /** Whether the reader runs this payment's action now. */
+  private async readerBusyWith(readerId: string, intentId: string): Promise<boolean> {
+    const reader = await this.payments
+      .stripe()
+      .terminal.readers.retrieve(readerId)
+      .catch(() => null);
+    return (
+      !!reader &&
+      !('deleted' in reader && reader.deleted) &&
+      readerWork(reader as Stripe.Terminal.Reader, intentId).state === 'busy'
+    );
+  }
+
+  /**
+   * The payment of a sale as Stripe reports it now (the till polls while it runs). A
+   * succeeded payment is booked here, once, from the stored sale; a declined or cancelled
+   * one is closed. Only the register that started it sees it.
+   */
+  async paymentState(receiptId: string, deviceRegisterId: string): Promise<PaymentState> {
+    const row = await this.cardPayment(receiptId);
+    if (!row || row.register_id !== deviceRegisterId) {
+      throw new NotFoundException('payment not found');
+    }
+    const base = { receiptId, method: row.method, amountRappen: row.amount_rappen };
+    if (row.status === 'booked')
+      return { ...base, status: 'succeeded', ...(await this.booked(receiptId)) };
+    if (row.status === 'failed') return { ...base, status: 'failed', error: row.error ?? 'failed' };
+
+    const stripe = this.payments.stripe();
+    let intent: Stripe.PaymentIntent;
+    try {
+      intent = await stripe.paymentIntents.retrieve(row.intent_id, { expand: ['latest_charge'] });
+    } catch (err) {
+      // A failed look says nothing about the payment: never a reason to give the sale up.
+      this.log.warn(
+        `payment state ${receiptId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new BadGatewayException('payment state: payment provider not reachable');
+    }
+    if (intent.status === 'succeeded') {
+      const wrong = verifyIntent(intent, receiptId, row.amount_rappen);
+      if (wrong) {
+        // Paid, but not as started (changed in the Stripe dashboard): no receipt; the money
+        // must be sorted out in Stripe.
+        this.log.error(`payment ${receiptId} (${intent.id}) succeeded but ${wrong}`);
+        await this.closePayment(receiptId, wrong);
+        return { ...base, status: 'failed', error: wrong };
+      }
+      // Success only when the receipt is booked (another request may have closed it).
+      return (await this.bookPaid(receiptId, intent))
+        ? { ...base, status: 'succeeded', ...(await this.booked(receiptId)) }
+        : this.paymentState(receiptId, deviceRegisterId);
+    }
+    if (intent.status === 'canceled') {
+      await this.closePayment(receiptId, 'canceled');
+      return { ...base, status: 'failed', error: 'canceled' };
+    }
+    let failure = declineOf(intent);
+    let readerIdle = false;
+    if (row.method === 'card' && row.reader_id && !failure) {
+      const reader = await stripe.terminal.readers.retrieve(row.reader_id).catch(() => null);
+      if (reader && !('deleted' in reader && reader.deleted)) {
+        const work = readerWork(reader as Stripe.Terminal.Reader, intent.id);
+        if (work.state === 'failed') failure = work.message;
+        readerIdle = work.state === 'idle' && intent.status === 'requires_payment_method';
+      }
+    }
+    if (failure) {
+      // This attempt is over: the intent is cancelled so it cannot be paid later. If that
+      // fails (paid meanwhile, Stripe unreachable) the next poll looks again.
+      if (await this.cancelIntent(intent.id)) {
+        await this.closePayment(receiptId, failure);
+        return { ...base, status: 'failed', error: failure };
+      }
+      return stateOf(receiptId, row.method, intent);
+    }
+    return { ...stateOf(receiptId, row.method, intent), ...(readerIdle && { readerIdle }) };
+  }
+
+  /** Card: sends the payment to the reader again (it was not working on it). */
+  async retryReader(receiptId: string, deviceRegisterId: string): Promise<PaymentState> {
+    const row = await this.cardPayment(receiptId);
+    if (!row || row.register_id !== deviceRegisterId || row.method !== 'card' || !row.reader_id) {
+      throw new NotFoundException('payment not found');
+    }
+    const state = await this.paymentState(receiptId, deviceRegisterId);
+    if (state.status !== 'pending' || !state.readerIdle) return state;
+    await this.dispatch(row.reader_id, row.intent_id, receiptId, false);
+    return this.paymentState(receiptId, deviceRegisterId);
+  }
+
+  /** Stops a running payment (customer changed their mind, reader stuck). */
+  async cancelPayment(receiptId: string, deviceRegisterId: string): Promise<PaymentState> {
+    const row = await this.cardPayment(receiptId);
+    if (!row || row.register_id !== deviceRegisterId) {
+      throw new NotFoundException('payment not found');
+    }
+    if (row.status !== 'pending') return this.paymentState(receiptId, deviceRegisterId);
+    const readerId = row.method === 'card' ? row.reader_id : null;
+    if (readerId) {
+      // Only the reader's action for this payment, never the next customer's.
+      await this.withReader(readerId, async () => {
+        if (await this.readerBusyWith(readerId, row.intent_id)) {
+          await this.payments
+            .stripe()
+            .terminal.readers.cancelAction(readerId)
+            .catch(() => undefined);
+        }
+      });
+    }
+    // Paid meanwhile: cancelling fails and the state books the receipt instead.
+    if (await this.cancelIntent(row.intent_id)) await this.closePayment(receiptId, 'canceled');
+    return this.paymentState(receiptId, deviceRegisterId);
+  }
+
+  /** Test mode: the simulated reader gets a test card (approved or declined). */
+  async simulateCard(
+    receiptId: string,
+    deviceRegisterId: string,
+    outcome: 'approve' | 'decline',
+  ): Promise<PaymentState> {
+    if (!this.payments.testMode) throw new ForbiddenException('only in test mode');
+    const row = await this.cardPayment(receiptId);
+    if (
+      !row ||
+      row.register_id !== deviceRegisterId ||
+      row.method !== 'card' ||
+      !row.reader_id ||
+      row.status !== 'pending'
+    ) {
+      throw new NotFoundException('payment not found');
+    }
+    const readerId = row.reader_id;
+    await this.withReader(readerId, async () => {
+      // The reader works on another payment (or none): no test card for that one.
+      if (!(await this.readerBusyWith(readerId, row.intent_id))) return;
+      try {
+        await this.payments
+          .stripe()
+          .testHelpers.terminal.readers.presentPaymentMethod(
+            readerId,
+            outcome === 'decline'
+              ? { type: 'card_present', card_present: { number: '4000000000000002' } }
+              : {},
+          );
+      } catch (err) {
+        throw stripeFailure(err, 'test card');
+      }
+    });
+    return this.paymentState(receiptId, deviceRegisterId);
+  }
+
+  /**
+   * Connects a Stripe Terminal reader to a register: the registration code from the
+   * reader's screen, or in test mode a simulated reader. A Terminal location is needed;
+   * test mode creates one if STRIPE_TERMINAL_LOCATION is not set.
+   */
+  async connectReader(registerId: string, registrationCode: string | undefined): Promise<Register> {
+    if (!this.payments.enabled) {
+      throw new UnprocessableEntityException('card payments are not configured');
+    }
+    const [register] = await this.db.transaction((tx) =>
+      this.registerRows(tx, `WHERE "id" = $1`, [registerId]),
+    );
+    if (!register) throw new NotFoundException('register not found');
+    const code = this.payments.testMode ? 'simulated-wpe' : registrationCode?.trim();
+    if (!code) throw new UnprocessableEntityException('a registration code is needed');
+    const stripe = this.payments.stripe();
+    try {
+      const location = await this.terminalLocation(stripe);
+      const reader = await stripe.terminal.readers.create({
+        registration_code: code,
+        label: register.name.slice(0, 64),
+        location,
+      });
+      await this.db.transaction((tx) =>
+        tx.query(`UPDATE "register" SET "stripe_reader_id" = $2 WHERE "id" = $1`, [
+          registerId,
+          reader.id,
+        ]),
+      );
+    } catch (err) {
+      if (err instanceof Stripe.errors.StripeError) throw stripeFailure(err, 'card reader');
+      throw err;
+    }
+    return { ...register, cardReader: true };
+  }
+
+  private async terminalLocation(stripe: StripeApi): Promise<string> {
+    if (this.env.STRIPE_TERMINAL_LOCATION) return this.env.STRIPE_TERMINAL_LOCATION;
+    if (!this.payments.testMode) {
+      throw new UnprocessableEntityException('STRIPE_TERMINAL_LOCATION is not set');
+    }
+    const location = await stripe.terminal.locations.create(
+      {
+        display_name: (this.env.STORE_LEGAL_NAME ?? 'zero-7').slice(0, 100),
+        address: { line1: 'Teststrasse 1', city: 'Zürich', postal_code: '8000', country: 'CH' },
+      },
+      { idempotencyKey: 'zero7-pos-test-location' },
+    );
+    return location.id;
+  }
+
+  private async cardPayment(receiptId: string) {
+    const [row] = await this.db.transaction((tx) =>
+      tx.query<CardPaymentRow>(`SELECT * FROM "card_payment" WHERE "receipt_id" = $1`, [receiptId]),
+    );
+    return row ?? null;
+  }
+
+  /** True when the intent is cancelled now (false: it was paid or Stripe is unreachable). */
+  private async cancelIntent(intentId: string): Promise<boolean> {
+    try {
+      const intent = await this.payments.stripe().paymentIntents.cancel(intentId);
+      return intent.status === 'canceled';
+    } catch {
+      return false;
+    }
+  }
+
+  private async closePayment(receiptId: string, error: string) {
+    await this.db.transaction((tx) =>
+      tx.query(
+        `UPDATE "card_payment" SET "status" = 'failed', "error" = $2
+          WHERE "receipt_id" = $1 AND "status" = 'pending'`,
+        [receiptId, error.slice(0, 300)],
+      ),
+    );
+  }
+
+  private async booked(receiptId: string) {
+    const receipt = await this.receiptById(receiptId);
+    return receipt
+      ? { receipt: { number: receipt.number, payableRappen: receipt.payableRappen } }
+      : {};
+  }
+
+  /** Books a sale as priced when its payment started (receipt and completion event). */
+  private async bookSnapshot(
+    tx: Sql,
+    receiptId: string,
+    sessionId: string,
+    method: CardMethod,
+    sale: SaleSnapshot,
+    paymentRef?: string,
+    card?: CardDetails,
+  ): Promise<void> {
+    const { lines, location, createdBy, ...amounts } = sale;
+    const receipt = await this.insertReceipt(tx, {
+      id: receiptId,
+      kind: 'sale',
+      sessionId,
+      payment: method,
+      totalRappen: amounts.totalRappen,
+      roundingRappen: amounts.roundingRappen,
+      payableRappen: amounts.payableRappen,
+      discountRappen: amounts.discountRappen,
+      vat: amounts.vat,
+      lines,
+      ...(amounts.reason && { reason: amounts.reason }),
+      ...(amounts.receiptDiscount && { receiptDiscount: amounts.receiptDiscount }),
+      ...(paymentRef && { paymentRef }),
+      ...(card && { card }),
+      createdBy,
+    });
+    await enqueue(
+      tx,
+      createEvent('pos.receipt.completed', 'pos', {
+        receiptNumber: receipt.number,
+        sessionId,
+        location,
+        lines: eventLines(lines),
+        totalRappen: amounts.payableRappen,
+        payment: method,
+      }),
+      this.env.DB_SCHEMA,
+    );
+  }
+
+  /** Books the receipt of a paid sale from its snapshot, once; true when it is booked. */
+  private async bookPaid(receiptId: string, intent: Stripe.PaymentIntent): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `zero7-pos-receipt:${receiptId}`,
+      ]);
+      const [row] = await tx.query<CardPaymentRow>(
+        `SELECT * FROM "card_payment" WHERE "receipt_id" = $1 FOR UPDATE`,
+        [receiptId],
+      );
+      if (!row) return false;
+      if (row.status !== 'pending') return row.status === 'booked';
+      const card = cardDetails(intent);
+      await this.bookSnapshot(tx, receiptId, row.session_id, row.method, row.sale, intent.id, card);
+      await tx.query(`UPDATE "card_payment" SET "status" = 'booked' WHERE "receipt_id" = $1`, [
+        receiptId,
+      ]);
+      return true;
+    });
+  }
+
+  /**
+   * The Stripe refund of a counter-receipt: found again by its metadata (also after
+   * Stripe's idempotency keys expired) or created once. Stripe's own state is recorded.
+   */
+  private async settleRefund(receiptId: string): Promise<RefundStatus | undefined> {
+    const [row] = await this.db.transaction((tx) =>
+      tx.query<{
+        intent_id: string;
+        amount_rappen: number;
+        stripe_refund_id: string | null;
+        status: RefundStatus;
+      }>(`SELECT * FROM "card_refund" WHERE "receipt_id" = $1`, [receiptId]),
+    );
+    if (!row) return undefined;
+    if (row.status !== 'pending') return row.status;
+    return this.sendRefund(receiptId, row);
+  }
+
+  private async sendRefund(
+    receiptId: string,
+    row: { intent_id: string; amount_rappen: number; stripe_refund_id: string | null },
+  ): Promise<RefundStatus> {
+    const stripe = this.payments.stripe();
+    let refund: Stripe.Refund | undefined;
+    if (row.stripe_refund_id) {
+      // Only a look at a known refund: an error says nothing about the refund itself.
+      try {
+        refund = await stripe.refunds.retrieve(row.stripe_refund_id);
+      } catch (err) {
+        throw stripeFailure(err, 'refund');
+      }
+    }
+    if (!refund) {
+      // A failed search proves nothing (the refund may exist): the reservation stays.
+      try {
+        refund = await this.findRefund(stripe, row.intent_id, receiptId, row.amount_rappen);
+      } catch (err) {
+        throw stripeFailure(err, 'refund');
+      }
+    }
+    try {
+      refund ??= await stripe.refunds.create(
+        {
+          payment_intent: row.intent_id,
+          amount: row.amount_rappen,
+          metadata: { zero7ReceiptId: receiptId },
+        },
+        { idempotencyKey: `zero7-pos-refund:${receiptId}` },
+      );
+    } catch (err) {
+      if (
+        err instanceof Stripe.errors.StripeInvalidRequestError ||
+        err instanceof Stripe.errors.StripeCardError
+      ) {
+        return this.recordRefund(receiptId, null, 'failed', err.message);
+      }
+      throw stripeFailure(err, 'refund');
+    }
+    const status: RefundStatus =
+      refund.status === 'succeeded'
+        ? 'succeeded'
+        : refund.status === 'failed' || refund.status === 'canceled'
+          ? 'failed'
+          : 'pending';
+    return this.recordRefund(receiptId, refund.id, status, refund.failure_reason ?? null);
+  }
+
+  /** A refund of this counter-receipt already at Stripe (all pages, newest first). */
+  private async findRefund(
+    stripe: StripeApi,
+    intentId: string,
+    receiptId: string,
+    amount: number,
+  ): Promise<Stripe.Refund | undefined> {
+    let after: string | undefined;
+    for (;;) {
+      const page = await stripe.refunds.list({
+        payment_intent: intentId,
+        limit: 100,
+        ...(after && { starting_after: after }),
+      });
+      const found = page.data.find(
+        (r) => r.metadata?.zero7ReceiptId === receiptId && r.amount === amount,
+      );
+      if (found) return found;
+      if (!page.has_more || page.data.length === 0) return undefined;
+      after = page.data.at(-1)?.id;
+    }
+  }
+
+  /**
+   * Records Stripe's answer unless a final state is already stored; returns the stored one.
+   * Only a refund Stripe reports as failed after it succeeded may leave 'succeeded'.
+   */
+  private async recordRefund(
+    receiptId: string,
+    refundId: string | null,
+    status: RefundStatus,
+    error: string | null,
+  ): Promise<RefundStatus> {
+    const [row] = await this.db.transaction(async (tx) => {
+      const changed = await tx.query<{ status: RefundStatus; late: boolean }>(
+        `UPDATE "card_refund" f SET "stripe_refund_id" = COALESCE($2, f."stripe_refund_id"),
+           "status" = $3::varchar, "error" = $4, "updated_at" = now(), "checked_at" = now(),
+           "settled_status" = COALESCE(f."settled_status",
+             CASE WHEN $3::varchar <> 'pending' THEN $3::varchar END),
+           "succeeded_at" = CASE WHEN $3::varchar = 'succeeded' THEN now() ELSE f."succeeded_at" END
+          FROM (SELECT "receipt_id", "status" AS "before" FROM "card_refund"
+                 WHERE "receipt_id" = $1 FOR UPDATE) old
+          WHERE f."receipt_id" = old."receipt_id"
+            AND (old."before" = 'pending'
+                 -- Failed after it had succeeded: only on Stripe's word for this refund.
+                 OR (old."before" = 'succeeded' AND $3::varchar = 'failed'
+                     AND $2::varchar IS NOT NULL AND $2::varchar = f."stripe_refund_id"))
+          RETURNING f."status", old."before" = 'succeeded' AS "late"`,
+        [receiptId, refundId, status, error?.slice(0, 300) ?? null],
+      );
+      if (changed[0]?.late) {
+        // The books took it as paid back: a correcting entry (bookkeeping.service.ts).
+        await tx.query(
+          `INSERT INTO "refund_correction" ("receipt_id") VALUES ($1) ON CONFLICT DO NOTHING`,
+          [receiptId],
+        );
+        if (this.env.BEXIO_TOKEN) {
+          await tx.query(
+            `INSERT INTO "bexio_export" ("reference", "correction_id") VALUES ($1, $2)
+             ON CONFLICT DO NOTHING`,
+            [correctionReference(receiptId), receiptId],
+          );
+        }
+        this.log.warn(`refund of receipt ${receiptId} failed after it had succeeded`);
+      }
+      return changed;
+    });
+    if (row) return row.status;
+    // Unchanged (or already final): only the time of this look is kept.
+    const [stored] = await this.db.transaction((tx) =>
+      tx.query<{ status: RefundStatus }>(
+        `UPDATE "card_refund" SET "checked_at" = now() WHERE "receipt_id" = $1 RETURNING "status"`,
+        [receiptId],
+      ),
+    );
+    return stored?.status ?? status;
+  }
+
   async receiptByNumber(number: string): Promise<Receipt | null> {
     return this.findReceipt(`"number" = $1`, number);
   }
@@ -652,12 +1659,18 @@ export class PosService {
         [receipt.sessionId, receipt.refersTo ?? null],
       );
       if (!access.anyRegister && extra?.register_id !== access.registerId) return null;
+      // Stripe refund of a counter-receipt: pending or refused is printed as such.
+      const [refund] = await q.query<{ status: RefundStatus }>(
+        `SELECT "status" FROM "card_refund" WHERE "receipt_id" = $1`,
+        [receipt.id],
+      );
       return {
         id: receipt.id,
         // Receipts before migration 0004 have no snapshot: today's seller.
         document: receiptDocument(receipt, receipt.store ?? this.store(), {
           ...(extra?.original && { originalNumber: extra.original }),
           ...(extra?.register && { register: extra.register }),
+          ...(refund && refund.status !== 'succeeded' && { refund: refund.status }),
         }),
       };
     };
@@ -755,8 +1768,8 @@ export class PosService {
       await tx.query<{ created_at: Date }>(
         `INSERT INTO "receipt" ("id", "number", "kind", "session_id", "payment", "total",
            "rounding", "payable", "discount", "lines", "vat", "refers_to", "reason",
-           "receipt_discount", "store", "created_by")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+           "receipt_discount", "store", "payment_ref", "card", "created_by")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          RETURNING "created_at"`,
         [
           r.id,
@@ -774,6 +1787,8 @@ export class PosService {
           r.reason ?? null,
           r.receiptDiscount ? JSON.stringify(r.receiptDiscount) : null,
           JSON.stringify(store),
+          r.paymentRef ?? null,
+          r.card ? JSON.stringify(r.card) : null,
           r.createdBy,
         ],
       ),
@@ -905,7 +1920,21 @@ export class PosService {
    * with the sale's payment method; cash only at the register with the cash drawer. The
    * device generates the id: a retry returns the stored counter-receipt.
    */
+  /**
+   * Storno or return; for Stripe payments Stripe pays it back after the counter-receipt is
+   * booked (a retry with the same id sends the refund again if it was not issued yet).
+   */
   async refund(
+    input: Parameters<PosService['bookRefund']>[0],
+    staffId: string,
+    deviceRegisterId: string,
+  ): Promise<Receipt> {
+    const receipt = await this.bookRefund(input, staffId, deviceRegisterId);
+    const refundStatus = await this.settleRefund(receipt.id);
+    return refundStatus ? { ...receipt, refundStatus } : receipt;
+  }
+
+  private async bookRefund(
     input: {
       id: string;
       kind: 'storno' | 'return';
@@ -952,6 +1981,7 @@ export class PosService {
         if (!session) throw new NotFoundException('session not found');
         if (session.closed_at) throw new ConflictException('session is closed');
 
+        await this.claimReceiptId(tx, input.id);
         const original = await this.findReceipt(`"number" = $1`, input.originalNumber, tx);
         if (!original || original.kind !== 'sale') throw new NotFoundException('receipt not found');
         // One refund of a sale at a time: what is left must not be refunded twice.
@@ -1031,6 +2061,18 @@ export class PosService {
           reason: input.reason.trim(),
           createdBy: staffId,
         });
+        // Paid through Stripe: the refund is reserved with the counter-receipt (so the
+        // units count as returned before money moves) and sent to Stripe after commit.
+        if (original.paymentRef && totals.payableRappen !== 0) {
+          if (!this.payments.enabled) {
+            throw new UnprocessableEntityException('card payments are not configured');
+          }
+          await tx.query(
+            `INSERT INTO "card_refund" ("receipt_id", "intent_id", "amount_rappen")
+             VALUES ($1, $2, $3)`,
+            [input.id, original.paymentRef, -totals.payableRappen],
+          );
+        }
         await enqueue(
           tx,
           createEvent('pos.receipt.refunded', 'pos', {
@@ -1064,6 +2106,15 @@ export class PosService {
     staffId: string,
     deviceRegisterId: string,
   ): Promise<ClosingReport> {
+    // Only the session's own device settles and closes it, and only a valid closing.
+    await this.db.transaction(async (tx) => {
+      await this.assertSessionOnDevice(tx, sessionId, deviceRegisterId);
+      const register = await this.register(tx, deviceRegisterId);
+      if (!register.cashDrawer && countedCashRappen !== 0) {
+        throw new UnprocessableEntityException('only the central register counts cash');
+      }
+    });
+    await this.settleRunningPayments(sessionId, deviceRegisterId);
     return this.db.transaction(async (tx) => {
       await this.assertSessionOnDevice(tx, sessionId, deviceRegisterId);
       const [session] = await tx.query<SessionRow & { cash_drawer: boolean }>(
@@ -1077,6 +2128,12 @@ export class PosService {
       if (!session.cash_drawer && countedCashRappen !== 0) {
         throw new UnprocessableEntityException('only the central register counts cash');
       }
+      // A card/TWINT payment may still succeed: its receipt belongs to this session.
+      const [running] = await tx.query(
+        `SELECT 1 FROM "card_payment" WHERE "session_id" = $1 AND "status" = 'pending' LIMIT 1`,
+        [sessionId],
+      );
+      if (running) throw new ConflictException('a card payment is still running');
       const receipts = await tx.query<{
         kind: ReceiptKind;
         payment: PaymentMethod;
@@ -1122,6 +2179,14 @@ export class PosService {
         differenceRappen: countedCashRappen - expected,
       };
       await this.journal(tx, 'session-closed', { ...report, staffId });
+      // The closing goes to bexio in the background (bookkeeping.service.ts).
+      if (this.env.BEXIO_TOKEN) {
+        await tx.query(
+          `INSERT INTO "bexio_export" ("reference", "session_id") VALUES ($1, $2)
+           ON CONFLICT DO NOTHING`,
+          [sessionReference(sessionId.toLowerCase()), sessionId],
+        );
+      }
       return report;
     });
   }
