@@ -1,0 +1,16 @@
+{
+  "name": "@zero7/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser end-to-end tests against a running stack (shop, till, stock app)",
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
+    "typescript": "~6.0.3"
+  }
+}

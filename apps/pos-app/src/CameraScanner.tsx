@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useI18n, type MessageKey } from './i18n';
 import { createReader, readFrame, sendScan } from './camera';
 
 /**
@@ -7,7 +8,8 @@ import { createReader, readFrame, sendScan } from './camera';
  */
 export function CameraScanner({ onClose }: { onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [status, setStatus] = useState('Kamera wird gestartet …');
+  const { t } = useI18n();
+  const [status, setStatus] = useState<MessageKey>('Kamera wird gestartet …');
   const [lastCode, setLastCode] = useState<string | null>(null);
 
   useEffect(() => {
@@ -79,20 +81,20 @@ export function CameraScanner({ onClose }: { onClose: () => void }) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Mit der Kamera scannen"
+      aria-label={t('Mit der Kamera scannen')}
       className="fixed inset-0 z-50 flex flex-col bg-ink text-cream"
     >
       <video ref={video} muted playsInline className="min-h-0 flex-1 object-cover" />
       <div className="space-y-3 p-4">
         <p role="status" aria-live="polite" className="text-center">
-          {lastCode ? `Gescannt: ${lastCode}` : status}
+          {lastCode ? t('Gescannt: {code}', { code: lastCode }) : t(status)}
         </p>
         <button
           type="button"
           onClick={onClose}
           className="min-h-14 w-full rounded-2xl bg-cream text-lg font-medium text-ink"
         >
-          Fertig
+          {t('Fertig')}
         </button>
       </div>
     </div>

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from './api/client';
 import { createPairing, createRegister, fetchRegisters, type ManagedRegister } from './api/pos';
 import { locationLabel } from './pdf/stocktake-list';
-import { hasCentralRegister, pairingValidity, registerKind } from './registers';
+import { useI18n } from './i18n';
+import { hasCentralRegister, pairingTime, registerKind } from './registers';
 
 /** Store management: create registers and pairing codes for new devices (spec A2). */
 export function Kassen({ active }: { active: boolean }) {
@@ -10,11 +11,19 @@ export function Kassen({ active }: { active: boolean }) {
   const [name, setName] = useState('');
   const [cashDrawer, setCashDrawer] = useState(false);
   const [location, setLocation] = useState<ManagedRegister['location']>('shop');
-  const [pairing, setPairing] = useState<{ register: string; code: string; until: string } | null>(
-    null,
-  );
+  const [pairing, setPairing] = useState<{
+    register: string;
+    code: string;
+    until: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { t, tr, tag } = useI18n();
+  // Current language for late answers; a language change does not reload the list.
+  const translate = useRef(tr);
+  useEffect(() => {
+    translate.current = tr;
+  }, [tr]);
 
   // Only the newest request may set the list (an older answer can arrive later).
   const latest = useRef(0);
@@ -27,7 +36,7 @@ export function Kassen({ active }: { active: boolean }) {
       // Only one central register: a choice made while the list was loading is dropped.
       if (hasCentralRegister(list)) setCashDrawer(false);
     } catch (e) {
-      if (request === latest.current) setError(errorText(e));
+      if (request === latest.current) setError(errorText(e, translate.current));
     }
   }, []);
 
@@ -42,7 +51,7 @@ export function Kassen({ active }: { active: boolean }) {
     try {
       await action();
     } catch (e) {
-      setError(errorText(e));
+      setError(errorText(e, tr));
     } finally {
       setBusy(false);
     }
@@ -53,10 +62,10 @@ export function Kassen({ active }: { active: boolean }) {
   return (
     <div className="mx-auto flex h-full max-w-xl flex-col gap-6 overflow-y-auto p-4">
       <section className="flex flex-col gap-2">
-        <h1 className="text-xl font-semibold">Kassen</h1>
-        {registers === undefined && !error && <p className="text-muted">Lädt …</p>}
+        <h1 className="text-xl font-semibold">{t('Kassen')}</h1>
+        {registers === undefined && !error && <p className="text-muted">{t('Lädt …')}</p>}
         {registers?.length === 0 && (
-          <p className="text-muted">Noch keine Kasse. Zuerst die zentrale Kasse anlegen.</p>
+          <p className="text-muted">{t('Noch keine Kasse. Zuerst die zentrale Kasse anlegen.')}</p>
         )}
         <ul className="flex flex-col gap-2">
           {registers?.map((r) => (
@@ -67,8 +76,8 @@ export function Kassen({ active }: { active: boolean }) {
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{r.name}</span>
                 <span className="block text-sm text-muted">
-                  {registerKind(r)} · {locationLabel(r.location)} ·{' '}
-                  {r.paired ? 'Gerät gekoppelt' : 'kein Gerät gekoppelt'}
+                  {t(registerKind(r))} · {t(locationLabel(r.location))} ·{' '}
+                  {r.paired ? t('Gerät gekoppelt') : t('kein Gerät gekoppelt')}
                 </span>
               </span>
               <button
@@ -82,7 +91,7 @@ export function Kassen({ active }: { active: boolean }) {
                 }
                 className="min-h-11 shrink-0 rounded-xl border border-line px-3 text-sm active:bg-sand disabled:opacity-50"
               >
-                Koppel-Code
+                {t('Koppel-Code')}
               </button>
             </li>
           ))}
@@ -95,19 +104,23 @@ export function Kassen({ active }: { active: boolean }) {
           className="flex flex-col gap-1 rounded-2xl bg-ink px-5 py-4 text-cream"
         >
           <p className="text-sm">
-            Code für «{pairing.register}», {pairingValidity(pairing.until)}
+            {t('Code für «{register}», gültig bis {time} Uhr', {
+              register: pairing.register,
+              time: pairingTime(pairing.until, tag),
+            })}
           </p>
           <p className="font-mono text-3xl tracking-widest">{pairing.code}</p>
           <p className="text-sm">
-            Auf dem neuen Gerät anmelden und den Code unter «Gerät als Kasse koppeln» eingeben. Ein
-            bisher gekoppeltes Gerät verliert die Kasse.
+            {t(
+              'Auf dem neuen Gerät anmelden und den Code unter «Gerät als Kasse koppeln» eingeben. Ein bisher gekoppeltes Gerät verliert die Kasse.',
+            )}
           </p>
           <button
             type="button"
             onClick={() => setPairing(null)}
             className="mt-2 min-h-11 self-start rounded-xl border border-cream/40 px-4 text-sm"
           >
-            Schliessen
+            {t('Schliessen')}
           </button>
         </section>
       )}
@@ -124,15 +137,15 @@ export function Kassen({ active }: { active: boolean }) {
           });
         }}
       >
-        <h2 className="font-semibold">Neue Kasse</h2>
-        <label htmlFor="register-name">Name</label>
+        <h2 className="font-semibold">{t('Neue Kasse')}</h2>
+        <label htmlFor="register-name">{t('Name')}</label>
         <input
           id="register-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
           maxLength={100}
-          placeholder="z. B. Mobile Kasse 2"
+          placeholder={t('z. B. Mobile Kasse 2')}
           autoComplete="off"
           className="min-h-12 rounded-xl border border-line px-4"
         />
@@ -145,26 +158,28 @@ export function Kassen({ active }: { active: boolean }) {
             className="size-5"
           />
           <span>
-            Zentrale Kasse mit Bargeld
-            {central && <span className="block text-sm text-muted">gibt es bereits</span>}
+            {t('Zentrale Kasse mit Bargeld')}
+            {central && <span className="block text-sm text-muted">{t('gibt es bereits')}</span>}
           </span>
         </label>
-        <label htmlFor="register-location">Lagerort (Verkäufe buchen den Bestand hier aus)</label>
+        <label htmlFor="register-location">
+          {t('Lagerort (Verkäufe buchen den Bestand hier aus)')}
+        </label>
         <select
           id="register-location"
           value={location}
           onChange={(e) => setLocation(e.target.value as ManagedRegister['location'])}
           className="min-h-12 rounded-xl border border-line bg-white px-4"
         >
-          <option value="shop">{locationLabel('shop')}</option>
-          <option value="storeroom">{locationLabel('storeroom')}</option>
+          <option value="shop">{t(locationLabel('shop'))}</option>
+          <option value="storeroom">{t(locationLabel('storeroom'))}</option>
         </select>
         <button
           type="submit"
           disabled={busy || !name.trim()}
           className="min-h-12 rounded-xl bg-ink px-4 font-medium text-cream disabled:opacity-50"
         >
-          Kasse anlegen
+          {t('Kasse anlegen')}
         </button>
       </form>
 

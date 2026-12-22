@@ -53,3 +53,7 @@ docker-compose/.zero7.lock
 .DS_Store
 .idea/
 .vscode/
+
+# Playwright output
+apps/e2e/results/
+apps/e2e/report/

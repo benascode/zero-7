@@ -30,7 +30,7 @@ describe('parseResponse', () => {
 
   it('treats everything else as a server error', () => {
     expect(kindOf(200, { errors: [{ message: 'boom' }] })).toBe('server: boom');
-    expect(kindOf(502, undefined)).toBe('server: Fehler auf dem Server (502)');
+    expect(kindOf(502, undefined)).toBe('server: Fehler auf dem Server ({status})');
     expect(kindOf(200, { data: null })).toMatch(/^server/);
   });
 });

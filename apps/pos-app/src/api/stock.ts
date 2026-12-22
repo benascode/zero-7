@@ -1,4 +1,5 @@
 import { ApiError, request } from './client';
+import { msg } from '../translate';
 import { parseServiceResponse } from './pos';
 
 /** Inventory service (ADR-0008) under the till's own origin, like the pos service. */
@@ -33,21 +34,22 @@ export interface Stocktake extends StocktakeHead {
 
 /** Business messages of the inventory service, shown in German. */
 const MESSAGES: ReadonlyMap<string, string> = new Map([
-  ['a full stocktake is already open', 'Es läuft bereits eine Vollinventur'],
+  ['a full stocktake is already open', msg('Es läuft bereits eine Vollinventur')],
   [
     'close the open stocktakes before a full stocktake',
-    'Zuerst die offenen Teilinventuren abschliessen',
+    msg('Zuerst die offenen Teilinventuren abschliessen'),
   ],
   [
     'the article is already counted in another open stocktake',
-    'Dieser Artikel wird bereits in einer anderen offenen Inventur gezählt',
+    msg('Dieser Artikel wird bereits in einer anderen offenen Inventur gezählt'),
   ],
-  ['stocktake is not open', 'Diese Inventur ist nicht mehr offen'],
-  ['stocktake not found', 'Inventur nicht gefunden'],
-  ['no goods receipt with this reference', 'Kein Wareneingang mit dieser Referenz'],
+  ['stocktake is not open', msg('Diese Inventur ist nicht mehr offen')],
+  ['stocktake not found', msg('Inventur nicht gefunden')],
+  ['invalid input', msg('Ungültige Eingabe')],
+  ['no goods receipt with this reference', msg('Kein Wareneingang mit dieser Referenz')],
   [
     'a full stocktake is open: bookings are blocked until it is closed',
-    'Vollinventur läuft – Buchungen sind bis zum Abschluss gesperrt',
+    msg('Vollinventur läuft – Buchungen sind bis zum Abschluss gesperrt'),
   ],
 ]);
 
@@ -63,7 +65,7 @@ async function call<T>(path: string, init?: { method: string; body: unknown }): 
     });
     body = response.status === 204 ? null : await response.json().catch(() => undefined);
   } catch {
-    throw new ApiError('Keine Verbindung zum Server', 'network');
+    throw new ApiError(msg('Keine Verbindung zum Server'), 'network');
   }
   return parseServiceResponse<T>(response.status, body, MESSAGES);
 }
@@ -166,7 +168,9 @@ export interface FacetChoice {
 /** Categories and brands for the area of a partial stocktake. */
 export async function fetchAreaChoices(): Promise<FacetChoice[]> {
   const data = await request<{
-    facets: { items: { code: string; values: { id: string; name: string }[] }[] };
+    facets: {
+      items: { code: string; values: { id: string; name: string }[] }[];
+    };
   }>(
     `query AreaChoices {
       facets(options: { filter: { code: { in: ["category", "brand"] } } }) {
@@ -188,7 +192,10 @@ export async function fetchAreaVariants(
   const out: { variantId: string; sku: string }[] = [];
   for (let skip = 0; ; skip += 100) {
     const data = await request<{
-      products: { items: { variants: { id: string; sku: string }[] }[]; totalItems: number };
+      products: {
+        items: { variants: { id: string; sku: string }[] }[];
+        totalItems: number;
+      };
     }>(
       `query AreaVariants($facetValueId: String!, $skip: Int!) {
         products(options: { filter: { facetValueId: { eq: $facetValueId } }, skip: $skip, take: 100 }) {

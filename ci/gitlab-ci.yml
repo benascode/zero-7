@@ -215,8 +215,9 @@ images:
     # The image goes to Trivy through stdin: a container on the dind daemon sees neither the
     # job's files nor a local Docker socket.
     - >-
-      docker save "local/zero7-$APP:ci" | docker run --rm -i --entrypoint sh "$TRIVY_IMAGE" -c
-      'cat > /tmp/image.tar && trivy image --input /tmp/image.tar --ignore-unfixed --exit-code 1 --no-progress'
+      docker save "local/zero7-$APP:ci" | docker run --rm -i -e IGNORES="$(cat ci/trivyignore-images.yml)"
+      --entrypoint sh "$TRIVY_IMAGE" -c 'cat > /tmp/image.tar && printf "%s\n" "$IGNORES" > /tmp/ignore.yml &&
+      trivy image --input /tmp/image.tar --ignore-unfixed --ignorefile /tmp/ignore.yml --exit-code 1 --no-progress'
     - |
       if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
         echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"

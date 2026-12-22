@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Stocktake, StocktakeLine } from '../api/stock';
-import { listRows, stocktakeCsv, stocktakePdf, totals } from './stocktake-list';
+import { LOCALES } from '@zero7/shared';
+import { translate } from '../translate';
+import { textWidth, winAnsi } from './pdf';
+import {
+  HEADING_SIZE,
+  HEADINGS,
+  listRows,
+  stocktakeCsv,
+  stocktakePdf,
+  totals,
+} from './stocktake-list';
 
 const line = (over: Partial<StocktakeLine>): StocktakeLine => ({
   variantId: '1',
@@ -88,4 +98,29 @@ describe('stocktake list', () => {
     expect(pdf).toContain('(Seite 1 von 1) Tj');
     expect(pdf).toContain('kein EP *');
   });
+
+  it('prints French texts and digit groups the font can show', () => {
+    const big = { ...stocktake, lines: [line({ counted: 2469, averageCost: 500 })] };
+    const tr = (text: string, params?: Record<string, string | number>) =>
+      translate('fr', text, params);
+    const pdf = String.fromCharCode(...stocktakePdf(big, names, tr, 'fr-CH'));
+    expect(pdf).toContain('(Inventaire complet Inventur 31.12.2026) Tj');
+    expect(pdf).toContain('(Page 1 sur 1) Tj');
+    // Digit groups as the runtime formats them ("12'345.00" or "12 345.00"), never a "?".
+    expect(pdf).toMatch(/\(12(\\240|')345\.00\\240CHF\) Tj/);
+  });
+
+  it('maps the narrow spaces of fr-CH amounts to the non-breaking space', () => {
+    expect(winAnsi('12\u202F345.00\u00A0CHF')).toBe('12\u00A0345.00\u00A0CHF');
+    expect(textWidth('\u202F', 8)).toBe(textWidth(' ', 8));
+  });
+
+  for (const locale of LOCALES) {
+    it(`fits the column headings in ${locale}`, () => {
+      for (const h of HEADINGS) {
+        const width = textWidth(translate(locale, h.text), HEADING_SIZE, true);
+        expect(width, `${locale}: ${h.text}`).toBeLessThanOrEqual(h.to - h.from);
+      }
+    });
+  }
 });

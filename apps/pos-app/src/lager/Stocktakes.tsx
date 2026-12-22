@@ -1,4 +1,4 @@
-import { formatChf, isValidGtin, rappen } from '@zero7/shared';
+import { isValidGtin, rappen } from '@zero7/shared';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorText } from '../api/client';
 import { findVariantByGtin, type User } from '../api/inventory';
@@ -28,6 +28,7 @@ import {
   totals,
   listRows,
 } from '../pdf/stocktake-list';
+import { useI18n, type MessageKey } from '../i18n';
 import { useScanner } from '../use-scanner';
 import { MissedScans } from './MissedScans';
 
@@ -37,12 +38,27 @@ interface Props {
   onSessionLost: () => void;
 }
 
-function statusLabel(status: StocktakeHead['status']): string {
+function statusLabel(status: StocktakeHead['status']): MessageKey {
   return status === 'open' ? 'offen' : status === 'closed' ? 'abgeschlossen' : 'abgebrochen';
 }
-const chf = (r: number) => formatChf(rappen(r));
-const date = (iso: string) =>
-  new Date(iso).toLocaleString('de-CH', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** Translations plus amounts, dates and locations in the chosen language. */
+function useFormat() {
+  const i18n = useI18n();
+  const { t, tag } = i18n;
+  return {
+    ...i18n,
+    money: (r: number) => i18n.chf(rappen(r)),
+    date: (iso: string) =>
+      new Date(iso).toLocaleString(tag, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }),
+    place: (l: Location) => t(locationLabel(l)),
+    // "im Laden" / "im Lager": the preposition differs per language.
+    inPlace: (l: Location) => (l === 'shop' ? t('im Laden') : t('im Lager')),
+  };
+}
 
 /** Stocktakes (spec 5.6): open, count with several devices, check differences, close, list. */
 export function Stocktakes({ active, user, onSessionLost }: Props) {
@@ -53,9 +69,10 @@ export function Stocktakes({ active, user, onSessionLost }: Props) {
   const [current, setCurrent] = useState<Stocktake | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { t, tr, date } = useFormat();
 
   function fail(failure: unknown) {
-    setError(errorText(failure));
+    setError(errorText(failure, tr));
     if (failure instanceof ApiError && failure.kind === 'forbidden') onSessionLost();
   }
 
@@ -116,14 +133,14 @@ export function Stocktakes({ active, user, onSessionLost }: Props) {
             onClick={() => setCreating(true)}
             className="min-h-14 w-full rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80"
           >
-            Neue Inventur
+            {t('Neue Inventur')}
           </button>
         )
       )}
       {heads === null ? (
-        <p className="px-1 text-muted">Lade Inventuren …</p>
+        <p className="px-1 text-muted">{t('Lade Inventuren …')}</p>
       ) : heads.length === 0 ? (
-        <p className="px-1 text-muted">Noch keine Inventur.</p>
+        <p className="px-1 text-muted">{t('Noch keine Inventur.')}</p>
       ) : (
         <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
           {heads.map((h) => (
@@ -136,13 +153,13 @@ export function Stocktakes({ active, user, onSessionLost }: Props) {
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{h.reference}</span>
                   <span className="block text-sm text-muted">
-                    {h.kind === 'full' ? 'Vollinventur' : 'Teilinventur'} · {date(h.openedAt)}
+                    {h.kind === 'full' ? t('Vollinventur') : t('Teilinventur')} · {date(h.openedAt)}
                   </span>
                 </span>
                 <span
                   className={`shrink-0 rounded-full px-3 py-1 text-sm ${h.status === 'open' ? 'bg-good/10 text-good' : 'bg-sand text-muted'}`}
                 >
-                  {statusLabel(h.status)}
+                  {t(statusLabel(h.status))}
                 </span>
               </button>
             </li>
@@ -162,8 +179,11 @@ function NewStocktake({
   onOpened: (s: Stocktake) => void;
   onFail: (failure: unknown) => void;
 }) {
+  const { t, tag, place } = useFormat();
   const [kind, setKind] = useState<'full' | 'partial'>('partial');
-  const [reference, setReference] = useState(`Inventur ${new Date().toLocaleDateString('de-CH')}`);
+  const [reference, setReference] = useState(
+    t('Inventur {date}', { date: new Date().toLocaleDateString(tag) }),
+  );
   const [location, setLocation] = useState<Location | ''>('');
   const [area, setArea] = useState('');
   const [choices, setChoices] = useState<FacetChoice[]>([]);
@@ -185,7 +205,7 @@ function NewStocktake({
       }
       const variants = await fetchAreaVariants(area);
       if (variants.length === 0) {
-        setMessage('In diesem Bereich gibt es keine Artikel.');
+        setMessage(t('In diesem Bereich gibt es keine Artikel.'));
         return;
       }
       onOpened(await openStocktake({ kind, reference, variants, location: location || undefined }));
@@ -202,9 +222,9 @@ function NewStocktake({
       onSubmit={(e) => void submit(e)}
       className="space-y-3 rounded-2xl border border-line bg-white p-4"
     >
-      <h2 className="text-lg font-semibold">Neue Inventur</h2>
+      <h2 className="text-lg font-semibold">{t('Neue Inventur')}</h2>
       <fieldset className="flex gap-2">
-        <legend className="sr-only">Art</legend>
+        <legend className="sr-only">{t('Art')}</legend>
         {(['partial', 'full'] as const).map((k) => (
           <button
             key={k}
@@ -213,12 +233,12 @@ function NewStocktake({
             onClick={() => setKind(k)}
             className={`min-h-12 flex-1 rounded-xl border border-line ${kind === k ? 'bg-ink text-cream' : ''}`}
           >
-            {k === 'partial' ? 'Teilinventur' : 'Vollinventur'}
+            {k === 'partial' ? t('Teilinventur') : t('Vollinventur')}
           </button>
         ))}
       </fieldset>
       <label className="block">
-        <span className="text-sm text-muted">Bezeichnung</span>
+        <span className="text-sm text-muted">{t('Bezeichnung')}</span>
         <input
           required
           maxLength={100}
@@ -230,16 +250,16 @@ function NewStocktake({
       {kind === 'partial' ? (
         <>
           <label className="block">
-            <span className="text-sm text-muted">Bereich (Kategorie oder Marke)</span>
+            <span className="text-sm text-muted">{t('Bereich (Kategorie oder Marke)')}</span>
             <select
               required
               value={area}
               onChange={(e) => setArea(e.target.value)}
               className={field}
             >
-              <option value="">Bitte wählen</option>
+              <option value="">{t('Bitte wählen')}</option>
               {(['category', 'brand'] as const).map((facet) => (
-                <optgroup key={facet} label={facet === 'category' ? 'Kategorie' : 'Marke'}>
+                <optgroup key={facet} label={facet === 'category' ? t('Kategorie') : t('Marke')}>
                   {choices
                     .filter((c) => c.facet === facet)
                     .map((c) => (
@@ -252,25 +272,28 @@ function NewStocktake({
             </select>
           </label>
           <label className="block">
-            <span className="text-sm text-muted">Lagerort</span>
+            <span className="text-sm text-muted">{t('Lagerort')}</span>
             <select
               value={location}
               onChange={(e) => setLocation(e.target.value as Location | '')}
               className={field}
             >
-              <option value="">Laden und Lager</option>
-              <option value="shop">{locationLabel('shop')}</option>
-              <option value="storeroom">{locationLabel('storeroom')}</option>
+              <option value="">{t('Laden und Lager')}</option>
+              <option value="shop">{place('shop')}</option>
+              <option value="storeroom">{place('storeroom')}</option>
             </select>
           </label>
           <p className="text-sm text-muted">
-            Gezählt wird während der Öffnungszeit; Verkäufe während der Zählung werden beim
-            Abschluss verrechnet.
+            {t(
+              'Gezählt wird während der Öffnungszeit; Verkäufe während der Zählung werden beim Abschluss verrechnet.',
+            )}
           </p>
         </>
       ) : (
         <p className="text-sm text-muted">
-          Alle Artikel in Laden und Lager. Andere Lagerbuchungen sind bis zum Abschluss gesperrt.
+          {t(
+            'Alle Artikel in Laden und Lager. Andere Lagerbuchungen sind bis zum Abschluss gesperrt.',
+          )}
         </p>
       )}
       {message && <p className="text-bad">{message}</p>}
@@ -280,14 +303,14 @@ function NewStocktake({
           onClick={onCancel}
           className="min-h-12 flex-1 rounded-xl border border-line active:bg-sand"
         >
-          Abbrechen
+          {t('Abbrechen')}
         </button>
         <button
           type="submit"
           disabled={busy}
           className="min-h-12 flex-1 rounded-xl bg-ink text-cream disabled:opacity-50"
         >
-          Eröffnen
+          {t('Eröffnen')}
         </button>
       </div>
     </form>
@@ -314,9 +337,11 @@ function StocktakeDetail({
   const locations: Location[] =
     stocktake.kind === 'full' || counted.length === 0 ? ['shop', 'storeroom'] : counted;
   const [location, setLocation] = useState<Location>(locations[0] ?? 'shop');
-  const [last, setLast] = useState<{ variantId: string; name: string; location: Location } | null>(
-    null,
-  );
+  const [last, setLast] = useState<{
+    variantId: string;
+    name: string;
+    location: Location;
+  } | null>(null);
   const [overwrite, setOverwrite] = useState('');
   const [code, setCode] = useState('');
   const [names, setNames] = useState<Map<string, VariantInfo>>(new Map());
@@ -324,12 +349,13 @@ function StocktakeDetail({
   const [uncounted, setUncounted] = useState<'zero' | 'keep'>('keep');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const { t, tr, tag, date, place, inPlace } = useFormat();
   const latest = useRef(0);
   // Scans run one after the other; review and closing wait for the last one.
   const scans = useRef<Promise<void>>(Promise.resolve());
   // Errors show here: the list's error line is hidden while a stocktake is open.
   const fail = (failure: unknown) => {
-    setMessage(errorText(failure));
+    setMessage(errorText(failure, tr));
     onFail(failure);
   };
   const [pending, setPending] = useState(0);
@@ -350,13 +376,17 @@ function StocktakeDetail({
     if (!gtin || !open) return;
     setMessage(null);
     if (!isValidGtin(gtin)) {
-      miss(`${gtin}: ungültiger Code (Länge oder Prüfziffer)`);
+      miss(t('{code}: ungültiger Code (Länge oder Prüfziffer)', { code: gtin }));
       return;
     }
     try {
       const variant = await findVariantByGtin(gtin);
       if (!variant) {
-        miss(`${gtin}: unbekannter Code, zuerst unter «Scannen» erfassen`);
+        miss(
+          t('{code}: unbekannter Code, zuerst unter «Scannen» erfassen', {
+            code: gtin,
+          }),
+        );
         return;
       }
       await apply(
@@ -365,7 +395,7 @@ function StocktakeDetail({
       setLast({ variantId: variant.id, name: variant.name, location });
       setOverwrite('');
     } catch (failure) {
-      miss(`${gtin}: ${errorText(failure)}`);
+      miss(`${gtin}: ${errorText(failure, tr)}`);
       fail(failure);
     }
   }
@@ -416,8 +446,9 @@ function StocktakeDetail({
     try {
       const n = await ensureNames();
       const file = `inventur-${stocktake.reference.replace(/[^\w.-]+/g, '-')}`;
-      if (format === 'pdf') download(stocktakePdf(stocktake, n), `${file}.pdf`, 'application/pdf');
-      else download(stocktakeCsv(stocktake, n), `${file}.csv`, 'text/csv;charset=utf-8');
+      if (format === 'pdf') {
+        download(stocktakePdf(stocktake, n, tr, tag), `${file}.pdf`, 'application/pdf');
+      } else download(stocktakeCsv(stocktake, n), `${file}.csv`, 'text/csv;charset=utf-8');
     } catch (failure) {
       fail(failure);
     }
@@ -461,13 +492,13 @@ function StocktakeDetail({
   return (
     <div className="mx-auto max-w-xl space-y-4 p-4">
       <button type="button" onClick={onBack} className="min-h-11 px-1 text-muted">
-        ← Alle Inventuren
+        ← {t('Alle Inventuren')}
       </button>
       <header>
         <h2 className="text-xl font-semibold">{stocktake.reference}</h2>
         <p className="text-muted">
-          {stocktake.kind === 'full' ? 'Vollinventur' : 'Teilinventur'} ·{' '}
-          {statusLabel(stocktake.status)}
+          {stocktake.kind === 'full' ? t('Vollinventur') : t('Teilinventur')} ·{' '}
+          {t(statusLabel(stocktake.status))}
           {stocktake.closedAt ? ` · ${date(stocktake.closedAt)}` : ''}
         </p>
       </header>
@@ -476,7 +507,7 @@ function StocktakeDetail({
       {open && !reviewing && (
         <>
           {locations.length > 1 && (
-            <div className="flex gap-2" role="group" aria-label="Lagerort beim Zählen">
+            <div className="flex gap-2" role="group" aria-label={t('Lagerort beim Zählen')}>
               {locations.map((l) => (
                 <button
                   key={l}
@@ -485,7 +516,7 @@ function StocktakeDetail({
                   onClick={() => setLocation(l)}
                   className={`min-h-12 flex-1 rounded-xl border border-line ${location === l ? 'bg-ink text-cream' : ''}`}
                 >
-                  {locationLabel(l)}
+                  {place(l)}
                 </button>
               ))}
             </div>
@@ -500,7 +531,7 @@ function StocktakeDetail({
             className="flex gap-2"
           >
             <label htmlFor="count-code" className="sr-only">
-              Strichcode
+              {t('Strichcode')}
             </label>
             <input
               id="count-code"
@@ -508,7 +539,9 @@ function StocktakeDetail({
               autoComplete="off"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder={`Zählen im ${locationLabel(location)}: scannen = +1`}
+              placeholder={t('Zählen {where}: scannen = +1', {
+                where: inPlace(location),
+              })}
               className="min-h-14 min-w-0 flex-1 rounded-xl border border-line bg-white px-4 text-lg"
             />
             <button type="submit" className="min-h-14 rounded-xl bg-ink px-5 text-cream">
@@ -521,7 +554,7 @@ function StocktakeDetail({
               <p className="text-3xl tabular-nums">
                 {lastLine.counted ?? 0}{' '}
                 <span className="text-base text-muted">
-                  gezählt im {locationLabel(last.location)}
+                  {t('gezählt {where}', { where: inPlace(last.location) })}
                 </span>
               </p>
               <form
@@ -533,7 +566,7 @@ function StocktakeDetail({
                 className="mt-3 flex gap-2"
               >
                 <label htmlFor="count-overwrite" className="sr-only">
-                  Menge überschreiben
+                  {t('Menge überschreiben')}
                 </label>
                 <input
                   id="count-overwrite"
@@ -543,17 +576,21 @@ function StocktakeDetail({
                   inputMode="numeric"
                   value={overwrite}
                   onChange={(e) => setOverwrite(e.target.value)}
-                  placeholder="Menge korrigieren"
+                  placeholder={t('Menge korrigieren')}
                   className="min-h-12 min-w-0 flex-1 rounded-xl border border-line px-3"
                 />
                 <button type="submit" className="min-h-12 rounded-xl border border-line px-4">
-                  Setzen
+                  {t('Setzen')}
                 </button>
               </form>
             </section>
           )}
           <p className="px-1 text-muted">
-            {countedHere} von {here.length} Artikeln im {locationLabel(location)} gezählt.
+            {t('{counted} von {total} Artikeln {where} gezählt.', {
+              counted: countedHere,
+              total: here.length,
+              where: inPlace(location),
+            })}
           </p>
           <MissedScans items={missed} onSeen={() => setMissed([])} />
           {canManage && (
@@ -564,8 +601,8 @@ function StocktakeDetail({
               className="min-h-14 w-full rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-60"
             >
               {pending > 0
-                ? 'Zählungen werden gespeichert …'
-                : 'Differenzen prüfen und abschliessen'}
+                ? t('Zählungen werden gespeichert …')
+                : t('Differenzen prüfen und abschliessen')}
             </button>
           )}
         </>
@@ -591,7 +628,7 @@ function StocktakeDetail({
             onClick={() => void exportList('pdf')}
             className="min-h-12 flex-1 rounded-xl border border-line active:bg-sand"
           >
-            {open ? 'Zwischenstand als PDF' : 'Inventurliste als PDF'}
+            {open ? t('Zwischenstand als PDF') : t('Inventurliste als PDF')}
           </button>
           <button
             type="button"
@@ -633,11 +670,14 @@ function Review({
   const missing = stocktake.lines.filter((l) => l.counted === null);
   const values = showsValues(stocktake);
   const sum = differences.reduce((s, l) => s + (l.value ?? 0), 0);
+  const { t, money, place } = useFormat();
   return (
     <section className="space-y-4">
-      <h3 className="text-lg font-semibold">Differenzen ({differences.length})</h3>
+      <h3 className="text-lg font-semibold">
+        {t('Differenzen ({count})', { count: differences.length })}
+      </h3>
       {differences.length === 0 ? (
-        <p className="text-muted">Keine Differenzen bei den gezählten Artikeln.</p>
+        <p className="text-muted">{t('Keine Differenzen bei den gezählten Artikeln.')}</p>
       ) : (
         <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
           {differences.map((l) => (
@@ -645,7 +685,8 @@ function Review({
               <span className="min-w-0">
                 <span className="block truncate">{nameOf(l)}</span>
                 <span className="block text-sm text-muted">
-                  {locationLabel(l.location)} · Soll {l.expected ?? 0} · Ist {l.counted}
+                  {place(l.location)} · {t('Soll {n}', { n: l.expected ?? 0 })} ·{' '}
+                  {t('Ist {n}', { n: l.counted ?? 0 })}
                 </span>
               </span>
               <span className="shrink-0 text-right tabular-nums">
@@ -654,7 +695,7 @@ function Review({
                 </span>
                 {values && (
                   <span className="block text-sm text-muted">
-                    {l.value === null ? 'kein EP' : chf(l.value)}
+                    {l.value === null ? t('kein EP') : money(l.value)}
                   </span>
                 )}
               </span>
@@ -662,17 +703,27 @@ function Review({
           ))}
         </ul>
       )}
-      {values && <p className="px-1">Differenzwert gezählter Artikel: {chf(sum)}</p>}
+      {values && (
+        <p className="px-1">
+          {t('Differenzwert gezählter Artikel: {amount}', {
+            amount: money(sum),
+          })}
+        </p>
+      )}
       {missing.length > 0 && (
         <fieldset className="space-y-2 rounded-2xl border border-line bg-white p-4">
-          <legend className="px-1 font-semibold">Nicht gezählt ({missing.length})</legend>
+          <legend className="px-1 font-semibold">
+            {t('Nicht gezählt ({count})', { count: missing.length })}
+          </legend>
           <ul className="max-h-48 overflow-y-auto text-sm text-muted">
             {missing.slice(0, 200).map((l) => (
               <li key={`${l.variantId}/${l.location}`}>
-                {nameOf(l)} · {locationLabel(l.location)} · Soll {l.expected ?? '–'}
+                {nameOf(l)} · {place(l.location)} · {t('Soll {n}', { n: l.expected ?? '–' })}
               </li>
             ))}
-            {missing.length > 200 && <li>… und {missing.length - 200} weitere</li>}
+            {missing.length > 200 && (
+              <li>{t('… und {count} weitere', { count: missing.length - 200 })}</li>
+            )}
           </ul>
           <label className="flex items-center gap-2">
             <input
@@ -681,7 +732,7 @@ function Review({
               checked={uncounted === 'keep'}
               onChange={() => onUncounted('keep')}
             />
-            Bestand unverändert lassen (später nachzählen)
+            {t('Bestand unverändert lassen (später nachzählen)')}
           </label>
           <label className="flex items-center gap-2">
             <input
@@ -690,7 +741,7 @@ function Review({
               checked={uncounted === 'zero'}
               onChange={() => onUncounted('zero')}
             />
-            Bestand auf 0 setzen (nicht vorhanden)
+            {t('Bestand auf 0 setzen (nicht vorhanden)')}
           </label>
         </fieldset>
       )}
@@ -700,7 +751,7 @@ function Review({
         onClick={onClose}
         className="min-h-14 w-full rounded-2xl bg-ink text-lg font-medium text-cream disabled:opacity-50"
       >
-        Inventur abschliessen und buchen
+        {t('Inventur abschliessen und buchen')}
       </button>
       <div className="flex gap-2">
         <button
@@ -708,7 +759,7 @@ function Review({
           onClick={onBack}
           className="min-h-12 flex-1 rounded-xl border border-line active:bg-sand"
         >
-          Weiter zählen
+          {t('Weiter zählen')}
         </button>
         <button
           type="button"
@@ -716,7 +767,7 @@ function Review({
           onClick={onCancelStocktake}
           className="min-h-12 flex-1 rounded-xl border border-bad text-bad active:bg-bad/10"
         >
-          Inventur abbrechen
+          {t('Inventur abbrechen')}
         </button>
       </div>
     </section>
@@ -725,15 +776,18 @@ function Review({
 
 function Totals({ stocktake, names }: { stocktake: Stocktake; names: Map<string, VariantInfo> }) {
   const values = showsValues(stocktake);
+  const { t, money, place } = useFormat();
   return (
     <dl className="divide-y divide-line rounded-2xl border border-line bg-white">
-      {totals(listRows(stocktake, names)).map((t) => (
-        <div key={t.location} className="flex justify-between p-3">
-          <dt>{locationLabel(t.location)}</dt>
+      {totals(listRows(stocktake, names)).map((total) => (
+        <div key={total.location} className="flex justify-between p-3">
+          <dt>{place(total.location)}</dt>
           <dd className="text-right tabular-nums">
-            {t.counted} Stück
+            {t('{count} Stück', { count: total.counted })}
             {values && (
-              <span className="block text-sm text-muted">Lagerwert {chf(t.stockValue)}</span>
+              <span className="block text-sm text-muted">
+                {t('Lagerwert {amount}', { amount: money(total.stockValue) })}
+              </span>
             )}
           </dd>
         </div>
