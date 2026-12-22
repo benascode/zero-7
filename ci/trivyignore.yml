@@ -1,5 +1,6 @@
 # Accepted Trivy misconfiguration findings. Every entry needs a reason; vulnerability
-# findings in images are never ignored here (CI fails on every fixable one).
+# findings in images are never ignored here (CI fails on every fixable one); the rare
+# image exception with an expiry date lives in ci/trivyignore-images.yml.
 misconfigurations:
   - id: KSV-0013
     paths: ['kubernetes/base/**']

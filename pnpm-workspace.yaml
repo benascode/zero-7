@@ -22,6 +22,15 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - '@vendure/*'
 
+# Advisories without a remediation for this tree (re-check on every Vendure/bullmq update):
+# - GHSA-r9w7-75q6-r884 cron-parser <= 5.10.0: bullmq 5 pins cron-parser 4.9.0 exactly and
+#   calls parseExpression, which cron-parser 5 removed (no override possible); bullmq 6 is
+#   outside Vendure 3.9's peer range (^5.4.2). Not reachable: Vendure schedules its tasks
+#   itself and never creates bullmq repeatable jobs, so no cron pattern reaches the parser.
+audit:
+  ignore:
+    - GHSA-r9w7-75q6-r884
+
 # Raise vulnerable transitive dependencies (mostly from Vendure 3.9) to the
 # lowest patched major. Re-check on every Vendure update whether each entry is
 # still needed (pnpm audit) and test e-mail sending in staging (nodemailer).

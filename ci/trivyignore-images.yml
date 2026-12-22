@@ -1,0 +1,12 @@
+# Accepted vulnerability findings in images: only for fixes that cannot be applied to this
+# tree. Every entry needs a reason and an expiry date that forces a re-check (decided by the
+# maintainer on 2026-12-22).
+vulnerabilities:
+  - id: CVE-2026-137058 # GHSA-r9w7-75q6-r884
+    purls: ['pkg:npm/cron-parser@4.9.0']
+    statement: >-
+      bullmq 5 pins cron-parser 4.9.0 and calls parseExpression, which the fixed cron-parser 5
+      removed; bullmq 6 is outside Vendure 3.9's peer range. Not reachable: Vendure never
+      creates bullmq repeatable jobs, so no cron pattern reaches the parser. Same entry in
+      pnpm-workspace.yaml (audit.ignore).
+    expired_at: 2027-03-31

@@ -352,8 +352,10 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.app }},ignore-error=true
       - name: Trivy image scan
         run: >-
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE"
-          image --ignore-unfixed --exit-code 1 --no-progress "local/zero7-${{ matrix.app }}:ci"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          -v "$PWD/ci/trivyignore-images.yml:/trivyignore.yml:ro" "$TRIVY_IMAGE"
+          image --ignore-unfixed --ignorefile /trivyignore.yml --exit-code 1 --no-progress
+          "local/zero7-${{ matrix.app }}:ci"
       - name: Image size
         run: docker image ls "local/zero7-${{ matrix.app }}:ci" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 
@@ -552,8 +554,10 @@ jobs:
           TRIVY_PASSWORD: ${{ github.token }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: >-
-          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD "$TRIVY_IMAGE"
-          image --ignore-unfixed --exit-code 1 --no-progress "$IMAGE@$DIGEST"
+          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD
+          -v "$PWD/ci/trivyignore-images.yml:/trivyignore.yml:ro" "$TRIVY_IMAGE"
+          image --ignore-unfixed --ignorefile /trivyignore.yml --exit-code 1 --no-progress
+          "$IMAGE@$DIGEST"
       # Only scanned images are signed, with the project key whose public half is built into
       # zero7ctl (no transparency log entry, ci/cosign-signing-config.json); zero7ctl deploy
       # checks the signature and, for a commit SHA tag, the signed commit (annotation).
