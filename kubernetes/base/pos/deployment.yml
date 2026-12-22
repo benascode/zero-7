@@ -82,6 +82,13 @@ spec:
               valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: DB_PASSWORD } }
             - name: NATS_PASSWORD
               valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: NATS_PASSWORD } }
+            # Card and TWINT at the till through Stripe (same key as the shop); unset: external terminal.
+            - name: STRIPE_SECRET_KEY
+              valueFrom:
+                { secretKeyRef: { name: zero7-stripe, key: STRIPE_SECRET_KEY, optional: true } }
+            # Closed sessions to bexio (ADR-0010); unset: books as CSV only.
+            - name: BEXIO_TOKEN
+              valueFrom: { secretKeyRef: { name: zero7-bexio, key: BEXIO_TOKEN, optional: true } }
           resources:
             requests:
               cpu: 100m

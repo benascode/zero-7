@@ -17,7 +17,6 @@ x-api: &api
   tmpfs:
     - /tmp:uid=65532,gid=65532,mode=0700
     - /app/static/assets:uid=65532,gid=65532,mode=0700
-    - /app/static/email/test-emails:uid=65532,gid=65532,mode=0700
   volumes:
     - ./tls/ca.crt:/tls/ca.crt:ro
   # egress: outbound SMTP, OTLP and external S3; databases and the broker stay on backend only.
@@ -34,8 +33,6 @@ x-api: &api
     DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
     DB_SSL: 'true'
     DB_SSL_CA_FILE: /tls/ca.crt
-    REDIS_HOST: redis
-    REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
     COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET}
     SUPERADMIN_USERNAME: superadmin
     SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?set SUPERADMIN_PASSWORD}
@@ -151,21 +148,6 @@ services:
       # Over TCP: during first-time initialisation the entrypoint runs a temporary
       # server on the Unix socket only, which a socket check would already accept.
       test: ['CMD', 'pg_isready', '--host=127.0.0.1', '--username=postgres', '--dbname=postgres']
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  redis:
-    image: redis:8.12.2-alpine3.23@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
-    restart: unless-stopped
-    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-    volumes: [redisdata:/data]
-    security_opt: [no-new-privileges:true]
-    networks: [backend]
-    healthcheck:
-      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 20
@@ -299,6 +281,7 @@ services:
     <<: *service
     image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-pos:${ZERO7_TAG}${ZERO7_POS_DIGEST:-}
     pull_policy: ${ZERO7_PULL_POLICY:-missing}
+    networks: [backend, egress] # Stripe (card and TWINT)
     environment:
       <<: *service-env
       DB_NAME: pos
@@ -313,6 +296,20 @@ services:
       STORE_UID: ${STORE_UID:-}
       STORE_PHONE: ${STORE_PHONE:-}
       STORE_EMAIL: ${STORE_EMAIL:-}
+      # Card and TWINT at the till through Stripe (same key as the shop); unset: external terminal.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_TERMINAL_LOCATION: ${STRIPE_TERMINAL_LOCATION:-}
+      POS_PUBLIC_URL: https://${POS_HOST}
+      # Closed sessions to bexio (ADR-0010); without a token the books are CSV only.
+      BEXIO_TOKEN: ${BEXIO_TOKEN:-}
+      BOOKKEEPING_ACCOUNT_CASH: ${BOOKKEEPING_ACCOUNT_CASH:-1000}
+      BOOKKEEPING_ACCOUNT_CARD: ${BOOKKEEPING_ACCOUNT_CARD:-1090}
+      BOOKKEEPING_ACCOUNT_TWINT: ${BOOKKEEPING_ACCOUNT_TWINT:-1090}
+      BOOKKEEPING_ACCOUNT_REVENUE: ${BOOKKEEPING_ACCOUNT_REVENUE:-3200}
+      BOOKKEEPING_ACCOUNT_ROUNDING: ${BOOKKEEPING_ACCOUNT_ROUNDING:-3800}
+      BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE: ${BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE:-3800}
+      BOOKKEEPING_ACCOUNT_REFUNDS_DUE: ${BOOKKEEPING_ACCOUNT_REFUNDS_DUE:-2000}
+      BEXIO_TAX_CODES: ${BEXIO_TAX_CODES:-}
       OTEL_SERVICE_NAME: zero7-pos
     depends_on:
       pos-migrate: { condition: service_completed_successfully }
@@ -378,7 +375,6 @@ services:
       OTEL_SERVICE_NAME: zero7-api
     depends_on:
       migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
       s3: { condition: service_started }
       nats: { condition: service_started }
     healthcheck:
@@ -395,6 +391,8 @@ services:
 
   worker:
     <<: *api
+    # Time for a running job to finish (Vendure waits 20 s, then hands it back); as in Kubernetes.
+    stop_grace_period: 60s
     # No HTTP server in the worker: the image's health check does not apply.
     healthcheck: { disable: true }
     command: ['--require', './dist/instrumentation.js', 'dist/index-worker.js']
@@ -403,7 +401,6 @@ services:
       OTEL_SERVICE_NAME: zero7-worker
     depends_on:
       migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
       nats: { condition: service_started }
 
   shop:
@@ -455,7 +452,6 @@ networks:
 
 volumes:
   pgdata:
-  redisdata:
   s3data:
   natsdata:
   caddy-data:

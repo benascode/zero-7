@@ -9,10 +9,17 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError, errorText } from './api/client';
 import { findVariantByGtin } from './api/inventory';
 import {
+  retryReader,
+  cancelPayment,
   closeSession,
   createPairing,
   createReceipt,
+  fetchPayment,
   fetchSettings,
+  presentTestCard,
+  startPayment,
+  type PaymentState,
+  type PosSettings,
   fetchCurrentSession,
   fetchDevice,
   fetchRegisters,
@@ -25,6 +32,7 @@ import {
 } from './api/pos';
 import { cartReducer, cartTotal, cartTotals } from './cart';
 import { DiscountEditor } from './DiscountEditor';
+import { PaymentPanel } from './PaymentPanel';
 import { ReceiptView } from './ReceiptView';
 import { Refunds } from './Refunds';
 import { loadPendingRefund, PENDING_REFUND_KEY } from './pending-refund';
@@ -93,6 +101,11 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const [refundPending, setRefundPending] = useState(false);
   const closeDialog = () => setDialog(null);
   const [discountLimit, setDiscountLimit] = useState<number | null>(null);
+  // Card/TWINT through Stripe (else booked as paid on an external terminal).
+  const [settings, setSettings] = useState<PosSettings | null>(null);
+  const viaStripe = settings?.cardPayments === 'stripe';
+  // The card or TWINT payment of the pending sale while it runs.
+  const [payment, setPayment] = useState<PaymentState | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [manual, setManual] = useState('');
   const { t, tr, chf } = useI18n();
@@ -140,13 +153,33 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     setEditing(null);
   }, [lines.length]);
 
+  // Until the settings are known card and TWINT wait; a failed load is retried.
+  const [settingsAttempt, setSettingsAttempt] = useState(0);
   useEffect(() => {
     if (!sessionId) return;
+    let current = true;
+    let timer: number | undefined;
     fetchSettings().then(
-      (s) => setDiscountLimit(s.discountLimitPercent),
-      () => setDiscountLimit(null),
+      (s) => {
+        if (!current) return;
+        setDiscountLimit(s.discountLimitPercent);
+        setSettings(s);
+      },
+      () => {
+        if (!current) return;
+        setDiscountLimit(null);
+        setNotice({
+          kind: 'error',
+          text: t('Einstellungen der Kasse nicht geladen – neuer Versuch …'),
+        });
+        timer = window.setTimeout(() => setSettingsAttempt((n) => n + 1), 5000);
+      },
     );
-  }, [sessionId]);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, settingsAttempt]);
 
   // Again on every visit: another device may have taken over this register meanwhile. A sale
   // with an unknown outcome keeps a known register until it is settled (after a reload the
@@ -161,7 +194,10 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     fetchDevice()
       .then((device) => {
         if (request !== deviceRequest.current) return;
-        setRegister((prev) => (prev && device?.id === prev.id ? prev : device));
+        // Same register: keep the object unless something changed (e.g. a reader connected).
+        setRegister((prev) =>
+          prev && device?.id === prev.id && device.cardReader === prev.cardReader ? prev : device,
+        );
       })
       .catch((e: unknown) => {
         if (request !== deviceRequest.current) return;
@@ -291,8 +327,9 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       .finally(() => setPending((n) => n - 1));
   }
 
-  function send(current: PendingSale) {
-    return createReceipt({
+  /** The sale as the pos service gets it, for the payment and for the receipt. */
+  function saleRequest(current: PendingSale) {
+    return {
       id: current.id,
       sessionId: current.sessionId,
       payment: current.payment,
@@ -304,21 +341,146 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       })),
       ...(current.discount && { discount: current.discount }),
       ...(current.reason && { reason: current.reason }),
-    })
-      .then((receipt) => {
-        clearPendingSale(current.id);
-        setSale(null);
-        dispatch({ type: 'clear' });
-        resetDiscounts();
-        setLastReceipt(receipt.number);
+    };
+  }
+
+  /**
+   * Card/TWINT through Stripe: starts (or, same id, resumes) the payment; the receipt is
+   * booked once it succeeded (the polling below). Cash and external terminals book at once.
+   */
+  function send(current: PendingSale) {
+    // How card/TWINT run is known only with the settings (buttons wait for them).
+    if (!settings && current.payment !== 'cash') return Promise.resolve();
+    if (viaStripe && current.payment !== 'cash') {
+      return startPayment(saleRequest(current))
+        .then((state) => settle(current, state))
+        .catch((e: unknown) => failed(current, e));
+    }
+    return book(current);
+  }
+
+  // The sale whose payment is shown: late answers for another sale are ignored.
+  const currentSale = useRef<string | null>(null);
+  useEffect(() => {
+    currentSale.current = sale?.id ?? null;
+  }, [sale]);
+
+  /** A payment state: booked → done; failed → the sale is open again; else keep polling. */
+  function settle(current: PendingSale, state: PaymentState) {
+    if (state.receiptId !== current.id || currentSale.current !== current.id) return;
+    if (state.status === 'succeeded' && state.receipt) {
+      setPayment(null);
+      done(current, state.receipt);
+      return;
+    }
+    if (state.status === 'failed') {
+      setPayment(null);
+      clearPendingSale(current.id);
+      setSale(null);
+      setNotice({
+        kind: 'error',
+        text:
+          state.error === 'canceled'
+            ? t('Zahlung abgebrochen')
+            : t('Zahlung abgelehnt: {error}', { error: state.error ?? '' }),
+      });
+      return;
+    }
+    setPayment(state);
+  }
+
+  // Polls a running payment; the sale (with its id) stays locked meanwhile.
+  const paymentId = payment?.status === 'pending' ? payment.receiptId : null;
+  useEffect(() => {
+    if (!paymentId || !sale || sale.id !== paymentId) return;
+    let stopped = false;
+    const timer = window.setTimeout(() => {
+      fetchPayment(paymentId)
+        .then((state) => {
+          if (stopped) return;
+          // Same state: poll again (a new object restarts this effect).
+          if (state.status === 'pending') setPayment({ ...state });
+          else settle(sale, state);
+        })
+        .catch(() => !stopped && setPayment((p) => (p ? { ...p } : p)));
+    }, 1500);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [payment, paymentId, sale]);
+
+  function failed(current: PendingSale, e: unknown) {
+    if (e instanceof ApiError && e.kind === 'input') {
+      setPayment(null);
+      clearPendingSale(current.id);
+      setSale(null);
+      setNotice({ kind: 'error', text: errorText(e, tr) });
+    } else {
+      setNotice({
+        kind: 'error',
+        text: t('{error} – Zahlung unklar, bitte erneut senden', { error: errorText(e, tr) }),
+      });
+    }
+  }
+
+  function stopPayment() {
+    if (!sale || !payment) return;
+    const current = sale;
+    setPending((n) => n + 1);
+    cancelPayment(current.id)
+      .then((state) => settle(current, state))
+      .catch((e: unknown) => {
+        // Not cancelled (reader busy, no connection): the payment may still succeed, so
+        // the sale stays locked and the state is asked again.
         setNotice({
-          kind: 'ok',
-          text: t('Beleg {number}: {amount} bezahlt', {
-            number: receipt.number,
-            amount: chf(rappen(receipt.payableRappen)),
-          }),
+          kind: 'error',
+          text: t('{error} – Zahlung läuft weiter', { error: errorText(e, tr) }),
         });
+        setPayment((p) => (p ? { ...p } : p));
       })
+      .finally(() => setPending((n) => n - 1));
+  }
+
+  function resendToReader() {
+    if (!sale || !payment) return;
+    const current = sale;
+    setPending((n) => n + 1);
+    retryReader(current.id)
+      .then((state) => settle(current, state))
+      .catch((e: unknown) => setNotice({ kind: 'error', text: errorText(e, tr) }))
+      .finally(() => setPending((n) => n - 1));
+  }
+
+  function testCard(outcome: 'approve' | 'decline') {
+    if (!sale || !payment) return;
+    const current = sale;
+    setPending((n) => n + 1);
+    presentTestCard(current.id, outcome)
+      .then((state) => settle(current, state))
+      .catch((e: unknown) => setNotice({ kind: 'error', text: errorText(e, tr) }))
+      .finally(() => setPending((n) => n - 1));
+  }
+
+  /** The sale is booked: clear the cart and show the receipt. */
+  function done(current: PendingSale, receipt: { number: string; payableRappen: number }) {
+    clearPendingSale(current.id);
+    setSale(null);
+    dispatch({ type: 'clear' });
+    resetDiscounts();
+    setLastReceipt(receipt.number);
+    setNotice({
+      kind: 'ok',
+      text: t('Beleg {number}: {amount} bezahlt', {
+        number: receipt.number,
+        amount: chf(rappen(receipt.payableRappen)),
+      }),
+    });
+  }
+
+  function book(current: PendingSale) {
+    return createReceipt(saleRequest(current))
+      .then((receipt) => done(current, receipt))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.kind === 'input') {
           clearPendingSale(current.id);
@@ -722,10 +884,20 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           </div>
         )}
 
-        {sale && (
+        {payment && (
+          <PaymentPanel
+            state={payment}
+            testMode={!!settings?.testMode}
+            busy={busy}
+            onCancel={stopPayment}
+            onTestCard={testCard}
+            onResend={resendToReader}
+          />
+        )}
+        {sale && !payment && (
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || (!settings && sale.payment !== 'cash')}
             onClick={() => pay(sale.payment)}
             className="mt-6 min-h-16 rounded-2xl bg-bad text-lg font-medium text-cream disabled:opacity-30"
           >
@@ -738,7 +910,12 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
               key={m.id}
               type="button"
               disabled={
-                lines.length === 0 || busy || totals === null || (discounted && !reason.trim())
+                lines.length === 0 ||
+                busy ||
+                totals === null ||
+                (discounted && !reason.trim()) ||
+                (m.id !== 'cash' && !settings) ||
+                (m.id === 'card' && viaStripe && !register.cardReader)
               }
               onClick={() => pay(m.id)}
               className="min-h-16 rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-30"
@@ -747,6 +924,11 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             </button>
           ))}
         </div>
+        {viaStripe && !register.cardReader && !locked && (
+          <p className="mt-2 text-sm text-muted">
+            {t('Kein Kartenleser verbunden – unter «Kassen» verbinden')}
+          </p>
+        )}
         <button
           type="button"
           disabled={lines.length === 0 || busy || locked}

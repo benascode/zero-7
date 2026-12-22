@@ -382,4 +382,67 @@ export const it: Record<MessageKey, string> = {
   'Beleg {number} drucken oder senden': 'Stampare o inviare lo scontrino {number}',
   'Beleg wird an {email} gesendet': 'Lo scontrino viene inviato a {email}',
   'Zu viele E-Mails für diesen Beleg': 'Troppe e-mail per questo scontrino',
+  'Kartenzahlung ist nicht eingerichtet': 'Il pagamento con carta non è configurato',
+  'An dieser Kasse ist kein Kartenleser verbunden':
+    'Nessun lettore di carte collegato a questa cassa',
+  'Zahlung nicht abgeschlossen': 'Pagamento non completato',
+  'Zahlung nicht gefunden': 'Pagamento non trovato',
+  'Zahlungsbetrag stimmt nicht': 'L’importo del pagamento non corrisponde',
+  'Zahlung gehört zu einem anderen Beleg': 'Il pagamento appartiene a un altro scontrino',
+  'Rückzahlung vom Zahlungsanbieter abgelehnt': 'Rimborso rifiutato dal fornitore di pagamento',
+  'Registrierungscode des Kartenlesers fehlt': 'Manca il codice di registrazione del lettore',
+  Zahlung: 'Pagamento',
+  'Karte am Kartenleser vorhalten oder einstecken: {amount}':
+    'Avvicinare o inserire la carta nel lettore: {amount}',
+  'TWINT-QR-Code': 'Codice QR TWINT',
+  'Warte auf die Zahlung …': 'In attesa del pagamento …',
+  'Testkarte: bezahlt': 'Carta di test: pagato',
+  'Testkarte: abgelehnt': 'Carta di test: rifiutato',
+  'Stripe-Testseite öffnen': 'Aprire la pagina di test Stripe',
+  'Zahlung abbrechen': 'Annullare il pagamento',
+  'Zahlung abgebrochen': 'Pagamento annullato',
+  'Zahlung abgelehnt: {error}': 'Pagamento rifiutato: {error}',
+  'Kein Kartenleser verbunden – unter «Kassen» verbinden':
+    'Nessun lettore di carte collegato – collegarlo in «Casse»',
+  'Kartenleser verbunden': 'lettore di carte collegato',
+  'kein Kartenleser': 'nessun lettore di carte',
+  'Registrierungscode vom Bildschirm des Kartenlesers':
+    'Codice di registrazione sullo schermo del lettore di carte',
+  'Testleser verbinden': 'Collegare un lettore di test',
+  'Kartenleser verbinden': 'Collegare il lettore di carte',
+  'Erneut an den Kartenleser senden': 'Inviare di nuovo al lettore di carte',
+  'Mit der Handy-Kamera scannen, dann in TWINT bezahlen: {amount}':
+    'Scansionare con la fotocamera del telefono, poi pagare in TWINT: {amount}',
+  'Die Zahlung läuft noch': 'Il pagamento è ancora in corso',
+  'Eine Kartenzahlung läuft noch – zuerst abschliessen oder abbrechen':
+    'Un pagamento con carta è ancora in corso – prima concluderlo o annullarlo',
+  'Karte und TWINT laufen über den Zahlungsanbieter':
+    'Carta e TWINT passano dal fornitore di pagamento',
+  'TWINT ist nicht eingerichtet (POS_PUBLIC_URL)': 'TWINT non è configurato (POS_PUBLIC_URL)',
+  'Zahlung wurde zurückerstattet': 'Il pagamento è stato rimborsato',
+  'Beleg {number} gebucht, aber die Rückzahlung wurde abgelehnt – im Stripe-Dashboard prüfen':
+    'Scontrino {number} registrato, ma il rimborso è stato rifiutato – verificare nella dashboard Stripe',
+  'Beleg {number} gebucht – die Rückzahlung läuft bei Stripe':
+    'Scontrino {number} registrato – il rimborso è in corso presso Stripe',
+  'Rückzahlung bei Stripe ausstehend': 'Rimborso in sospeso presso Stripe',
+  'Rückzahlung abgelehnt': 'Rimborso rifiutato',
+  'Kartenleser ersetzen': 'Sostituire il lettore di carte',
+  'Einstellungen der Kasse nicht geladen – neuer Versuch …':
+    'Impostazioni della cassa non caricate – nuovo tentativo …',
+  Buchhaltung: 'Contabilità',
+  'Tagesabschluss vom': 'Chiusura del',
+  'An diesem Tag wurde keine Kasse geschlossen.': 'Nessuna cassa è stata chiusa quel giorno.',
+  'bexio: wartet': 'bexio: in attesa',
+  'bexio: wird gesendet': 'bexio: invio in corso',
+  'bexio: gebucht': 'bexio: registrato',
+  'bexio: abgelehnt': 'bexio: rifiutato',
+  'An bexio senden': 'Invia a bexio',
+  'Buchungen als CSV herunterladen': 'Scarica le registrazioni in CSV',
+  'bexio ist nicht eingerichtet': 'bexio non è configurato',
+  'Der Kartenleser ist gerade beschäftigt – nochmals versuchen':
+    'Il lettore di carte è occupato – riprovare',
+  'Korrektur: Rückzahlung {number} abgelehnt': 'Correzione: rimborso {number} rifiutato',
+  'wartet auf die Antwort von Stripe': 'attende la risposta di Stripe',
+  'Buchung nicht gefunden': 'Registrazione non trovata',
+  '{error} – Zahlung läuft weiter': '{error} – il pagamento continua',
 };

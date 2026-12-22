@@ -6,15 +6,15 @@ check it with `zero7ctl loadtest` before such a day.
 
 ## How the stack scales
 
-| Service                                 | Kubernetes (HPA) | Compose (`zero7ctl compose autoscale`) | Notes                                     |
-| --------------------------------------- | ---------------- | -------------------------------------- | ----------------------------------------- |
-| api                                     | 2 – 10           | 1 – 4                                  | shop API, admin API, till                 |
-| shop                                    | 2 – 10           | 1 – 4                                  | server rendering                          |
-| worker                                  | 1 – 4            | 1 – 2                                  | search index, mails, event relay          |
-| inventory                               | 2 – 6            | 1 – 3                                  |                                           |
-| pos                                     | 2 – 6            | 1 – 3                                  |                                           |
-| notification                            | 2 – 4            | 1 – 2                                  | consumers share one durable NATS consumer |
-| pos-app, Caddy, PostgreSQL, Redis, NATS | fixed            | fixed                                  | static files or stateful                  |
+| Service                          | Kubernetes (HPA) | Compose (`zero7ctl compose autoscale`) | Notes                                     |
+| -------------------------------- | ---------------- | -------------------------------------- | ----------------------------------------- |
+| api                              | 2 – 10           | 1 – 4                                  | shop API, admin API, till                 |
+| shop                             | 2 – 10           | 1 – 4                                  | server rendering                          |
+| worker                           | 1 – 4            | 1 – 2                                  | search index, mails, event relay          |
+| inventory                        | 2 – 6            | 1 – 3                                  |                                           |
+| pos                              | 2 – 6            | 1 – 3                                  |                                           |
+| notification                     | 2 – 4            | 1 – 2                                  | consumers share one durable NATS consumer |
+| pos-app, Caddy, PostgreSQL, NATS | fixed            | fixed                                  | static files or stateful                  |
 
 Both scale on CPU with a target of 70 %:
 

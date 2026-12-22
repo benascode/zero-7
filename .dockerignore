@@ -24,9 +24,9 @@
 **/*.pem
 **/*.p12
 
-# Vendure: local uploads and test e-mails
+# Vendure: local uploads
 apps/api/static/assets
-apps/api/static/email/test-emails
+apps/api/static/email
 
 # Not needed in the images (deployment trees hold local secrets and TLS keys)
 docker-compose

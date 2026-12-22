@@ -29,15 +29,15 @@ RUN pnpm --filter "@zero7/api^..." run build \
     pnpm --filter @zero7/api build:dashboard
 RUN pnpm deploy --filter @zero7/api --prod --legacy /out \
  && cp -r apps/api/dist /out/dist \
- && cp -r apps/api/static /out/static
+ && mkdir -p /out/static/assets
 # esbuild binaries are build tools only (via @vendure/dashboard), unused at runtime.
 # The esbuild postinstall script places a copy of the binary in bin/esbuild.
 # Keep only the files the runtime really loads: @vercel/nft (the tracer behind the
 # Next.js standalone output) follows every require/import from the entry points (server,
 # worker, migrations, instrumentation and the base-data script populate.js).
 # This drops build-only dependencies such as the dashboard's React/Vite toolchain
-# (~770 MB -> ~100 MB). dist/ (migrations loaded by glob, dashboard build) and static/
-# are copied whole; tar keeps pnpm's symlinks.
+# (~770 MB -> ~100 MB). dist/ (migrations loaded by glob, dashboard build) is copied whole,
+# static/ holds the empty upload folder; tar keeps pnpm's symlinks.
 WORKDIR /out
 RUN nft=$(echo /repo/node_modules/.pnpm/@vercel+nft@*/node_modules/@vercel/nft/out/cli.js) \
  && for entry in dist/index.js dist/index-worker.js dist/migrate.js dist/instrumentation.js dist/scripts/populate.js; do \

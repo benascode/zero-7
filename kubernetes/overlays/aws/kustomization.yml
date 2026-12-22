@@ -80,6 +80,9 @@ patches:
   - target: { kind: HTTPRoute, name: zero7-kasse }
     patch: |-
       - { op: replace, path: /spec/hostnames, value: [kasse.zero-7.ch] }
+  - target: { kind: ConfigMap, name: zero7-pos }
+    patch: |-
+      - { op: replace, path: /data/POS_PUBLIC_URL, value: https://kasse.zero-7.ch }
   - target: { kind: ConfigMap, name: zero7-shop }
     patch: |-
       - { op: replace, path: /data/NEXT_PUBLIC_SITE_URL, value: https://www.zero-7.ch }

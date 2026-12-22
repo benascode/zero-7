@@ -44,15 +44,19 @@ export async function logout(): Promise<void> {
   await shopApi(`mutation { logout { success } }`);
 }
 
-export async function register(input: {
-  emailAddress: string;
-  firstName: string;
-  lastName: string;
-  password: string;
-}): Promise<void> {
+export async function register(
+  input: {
+    emailAddress: string;
+    firstName: string;
+    lastName: string;
+    password: string;
+  },
+  languageCode?: string,
+): Promise<void> {
   const data = await shopApi<{ registerCustomerAccount: unknown }>(
     `mutation R($input: RegisterCustomerInput!) { registerCustomerAccount(input: $input) ${RESULT} }`,
     { input },
+    languageCode,
   );
   check(data.registerCustomerAccount);
 }
@@ -66,10 +70,15 @@ export async function verify(token: string): Promise<void> {
   check(data.verifyCustomerAccount);
 }
 
-export async function requestPasswordReset(emailAddress: string): Promise<void> {
+/** The language decides the language of the mail and of its link. */
+export async function requestPasswordReset(
+  emailAddress: string,
+  languageCode?: string,
+): Promise<void> {
   const data = await shopApi<{ requestPasswordReset: unknown }>(
     `mutation Q($e: String!) { requestPasswordReset(emailAddress: $e) ${RESULT} }`,
     { e: emailAddress },
+    languageCode,
   );
   check(data.requestPasswordReset);
 }

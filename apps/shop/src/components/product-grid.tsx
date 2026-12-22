@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from 'next-intl/server';
+import { Illustration } from '@/components/illustration';
 import { Link } from '@/i18n/navigation';
 import type { ProductCard } from '@/lib/catalog';
 import { priceText } from '@/lib/format';
@@ -22,12 +23,10 @@ export async function ProductGrid({ items }: { items: ProductCard[] }) {
                   className="size-full object-cover transition-transform group-hover:scale-105"
                 />
               ) : (
-                <div
-                  aria-hidden
-                  className="grid size-full place-items-center text-4xl text-muted/40"
-                >
-                  ·
-                </div>
+                <Illustration
+                  category={p.category}
+                  className="size-full p-6 transition-transform group-hover:scale-105"
+                />
               )}
             </div>
             <h3 className="mt-3 font-medium leading-snug group-hover:underline">{p.name}</h3>

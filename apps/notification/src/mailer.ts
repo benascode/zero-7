@@ -16,7 +16,7 @@ export class PermanentMailError extends Error {
 }
 
 /**
- * Only a recipient refused for good (5xx at RCPT TO, nodemailer EENVELOPE) is permanent:
+ * Only a recipient refused for good (5xx at RCPT TO) is permanent:
  * login, connection and session errors stay retryable, so a fixed setting still delivers.
  * Either way the error keeps only codes, never the server's text (it often repeats the
  * address), so retry logs carry no address.
@@ -26,7 +26,8 @@ export function classify(err: unknown): Error {
   const status = typeof e.responseCode === 'number' ? e.responseCode : undefined;
   const command = typeof e.command === 'string' ? e.command : '';
   if (status !== undefined && status >= 500 && status < 600) {
-    if (e.code === 'EENVELOPE' || /^RCPT\b/i.test(command)) return new PermanentMailError(status);
+    // nodemailer also reports MAIL FROM and DATA failures as EENVELOPE: only RCPT TO counts.
+    if (/^RCPT\b/i.test(command)) return new PermanentMailError(status);
   }
   const code = typeof e.code === 'string' ? e.code : 'unknown';
   return new Error(`mail not sent (${code}${status === undefined ? '' : ` SMTP ${status}`})`);

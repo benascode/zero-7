@@ -19,7 +19,7 @@ function vatCodes(rates: readonly number[]): Map<number, string> {
 export function receiptDocument(
   receipt: Receipt,
   store: StoreInfo,
-  extra: { originalNumber?: string; register?: string } = {},
+  extra: { originalNumber?: string; register?: string; refund?: 'pending' | 'failed' } = {},
 ): ReceiptDocument {
   const sign = receipt.kind === 'sale' ? 1 : -1;
   const codes = vatCodes([
@@ -40,6 +40,8 @@ export function receiptDocument(
     ...(extra.originalNumber && { originalNumber: extra.originalNumber }),
     createdAt: receipt.createdAt,
     ...(extra.register && { register: extra.register }),
+    ...(receipt.card && { card: receipt.card }),
+    ...(extra.refund && { refund: extra.refund }),
     lines: receipt.lines.map((l) => {
       const gross = l.unitPriceRappen * l.quantity;
       const net = lineNet(l);

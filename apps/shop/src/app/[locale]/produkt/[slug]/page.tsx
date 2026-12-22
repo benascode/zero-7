@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import { AddToCart } from '@/components/add-to-cart';
+import { Illustration } from '@/components/illustration';
 import { Link } from '@/i18n/navigation';
 import { product } from '@/lib/catalog';
 import { chf, plainParagraphs } from '@/lib/format';
@@ -42,7 +43,9 @@ export default async function ProductPage({ params }: Props) {
             />
           ))
         ) : (
-          <div aria-hidden className="aspect-[4/5] rounded-[var(--radius-card)] bg-sand" />
+          <div className="aspect-[4/5] rounded-[var(--radius-card)] bg-sand">
+            <Illustration category={p.category} className="size-full p-10" />
+          </div>
         )}
       </div>
       <div>

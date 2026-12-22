@@ -19,6 +19,14 @@ const PAYMENT_LABELS: ReadonlyMap<PaymentMethod, MessageKey> = new Map([
 /** "8.1 %" from basis points. */
 const percent = (bp: number) => `${(bp / 100).toString()} %`;
 
+type Card = NonNullable<ReceiptDocument['card']>;
+
+/** Card receipts (Stripe Terminal): brand and last digits, then EMV application and AID. */
+export const cardLine = (c: Card) =>
+  `${c.brand.toUpperCase()} **** ${c.last4}${c.accountType ? ` (${c.accountType})` : ''}`;
+export const emvLine = (c: Card) =>
+  [c.application, c.aid && `AID ${c.aid}`].filter(Boolean).join(' · ');
+
 /** The receipt as on 80 mm paper: what the preview shows is what the printer gets. */
 export function ReceiptPaper({ receipt: r }: { receipt: ReceiptDocument }) {
   const { t, chf, tag } = useI18n();
@@ -83,11 +91,19 @@ export function ReceiptPaper({ receipt: r }: { receipt: ReceiptDocument }) {
       )}
       <p className={`${row} font-bold`}>
         <span>
-          {r.kind === 'sale' ? t('Bezahlt') : t('Zurückbezahlt')} (
-          {t(PAYMENT_LABELS.get(r.payment) ?? 'Bar')})
+          {r.kind === 'sale'
+            ? t('Bezahlt')
+            : r.refund === 'pending'
+              ? t('Rückzahlung bei Stripe ausstehend')
+              : r.refund === 'failed'
+                ? t('Rückzahlung abgelehnt')
+                : t('Zurückbezahlt')}{' '}
+          ({t(PAYMENT_LABELS.get(r.payment) ?? 'Bar')})
         </span>
         <span>{money(Math.abs(r.payableRappen))}</span>
       </p>
+      {r.card && <p>{cardLine(r.card)}</p>}
+      {r.card && (r.card.application || r.card.aid) && <p>{emvLine(r.card)}</p>}
       {r.vat.length > 0 && (
         <>
           <hr className="my-2 border-dashed border-ink" />

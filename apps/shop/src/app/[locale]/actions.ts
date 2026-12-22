@@ -255,7 +255,7 @@ export async function signUp(_prev: ActionState, fd: FormData): Promise<ActionSt
   }
   if (input.password.length < 10) return { error: 'password_validation_error' };
   try {
-    await account.register(input);
+    await account.register(input, await getLocale());
   } catch (err) {
     // Do not tell whether an address has an account already.
     if (!(err instanceof ShopApiError && err.code === 'EMAIL_ADDRESS_CONFLICT_ERROR')) {
@@ -269,7 +269,7 @@ export async function forgotPassword(_prev: ActionState, fd: FormData): Promise<
   const email = text(fd, 'email', 200).toLowerCase();
   if (!EMAIL.test(email)) return { error: 'contact' };
   try {
-    await account.requestPasswordReset(email);
+    await account.requestPasswordReset(email, await getLocale());
   } catch {
     // Same answer for unknown addresses.
   }

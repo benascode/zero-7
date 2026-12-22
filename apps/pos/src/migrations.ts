@@ -122,5 +122,76 @@ export function migrations(schema: string): Migration[] {
         `CREATE INDEX "receipt_email_receipt" ON "receipt_email" ("receipt_id")`,
       ],
     },
+    {
+      id: '0005-card-payments',
+      up: [
+        // Card and TWINT through Stripe (ADR-0009). The reader of a register; the payment
+        // of a sale before its receipt exists (keyed by the device's receipt id) with the
+        // sale as priced, booked from it once paid; on the receipt the PaymentIntent.
+        `ALTER TABLE "register" ADD COLUMN "stripe_reader_id" varchar(255)`,
+        `CREATE TABLE "card_payment" (
+          "receipt_id" uuid PRIMARY KEY,
+          "session_id" uuid NOT NULL REFERENCES "cash_session" ("id"),
+          "register_id" uuid NOT NULL REFERENCES "register" ("id"),
+          "reader_id" varchar(255),
+          "method" varchar(10) NOT NULL CHECK ("method" IN ('card', 'twint')),
+          "amount_rappen" integer NOT NULL CHECK ("amount_rappen" > 0),
+          "intent_id" varchar(255) NOT NULL UNIQUE,
+          "sale" jsonb NOT NULL,
+          "status" varchar(10) NOT NULL DEFAULT 'pending'
+            CHECK ("status" IN ('pending', 'booked', 'failed')),
+          "error" varchar(300),
+          "created_at" timestamptz NOT NULL DEFAULT now()
+        )`,
+        `CREATE INDEX "card_payment_pending" ON "card_payment" ("session_id") WHERE "status" = 'pending'`,
+        `ALTER TABLE "receipt" ADD COLUMN "payment_ref" varchar(255) UNIQUE`,
+        // Card on a reader: brand, last digits and EMV data the receipt must show.
+        `ALTER TABLE "receipt" ADD COLUMN "card" jsonb`,
+        // The Stripe refund of a counter-receipt, reserved with it before money moves.
+        `CREATE TABLE "card_refund" (
+          "receipt_id" uuid PRIMARY KEY REFERENCES "receipt" ("id"),
+          "intent_id" varchar(255) NOT NULL,
+          "amount_rappen" integer NOT NULL CHECK ("amount_rappen" > 0),
+          "stripe_refund_id" varchar(255) UNIQUE,
+          "status" varchar(10) NOT NULL DEFAULT 'pending'
+            CHECK ("status" IN ('pending', 'succeeded', 'failed')),
+          "error" varchar(300),
+          -- First final answer of Stripe: what the books of the session take.
+          "settled_status" varchar(10) CHECK ("settled_status" IN ('succeeded', 'failed')),
+          "created_at" timestamptz NOT NULL DEFAULT now(),
+          "updated_at" timestamptz NOT NULL DEFAULT now(),
+          -- A refund that succeeded can still fail for weeks: checked again until then.
+          "succeeded_at" timestamptz,
+          "checked_at" timestamptz
+        )`,
+        // Refunds Stripe reported failed after they had succeeded: one correcting entry each.
+        `CREATE TABLE "refund_correction" (
+          "receipt_id" uuid PRIMARY KEY REFERENCES "card_refund" ("receipt_id"),
+          "created_at" timestamptz NOT NULL DEFAULT now()
+        )`,
+        `CREATE INDEX "card_refund_open" ON "card_refund" ("updated_at")
+          WHERE "status" <> 'failed'`,
+      ],
+    },
+    {
+      id: '0006-bexio-export',
+      up: [
+        // Entries on their way to bexio, sent once each: the closing of a session, or the
+        // correction of a refund that failed late (ADR-0010).
+        `CREATE TABLE "bexio_export" (
+          "reference" varchar(80) PRIMARY KEY,
+          "session_id" uuid UNIQUE REFERENCES "cash_session" ("id"),
+          "correction_id" uuid UNIQUE REFERENCES "refund_correction" ("receipt_id"),
+          CHECK (("session_id" IS NULL) <> ("correction_id" IS NULL)),
+          "status" varchar(10) NOT NULL DEFAULT 'pending'
+            CHECK ("status" IN ('pending', 'sending', 'booked', 'failed')),
+          "manual_entry_id" integer,
+          "error" varchar(300),
+          "updated_at" timestamptz NOT NULL DEFAULT now()
+        )`,
+        `CREATE INDEX "bexio_export_open" ON "bexio_export" ("updated_at")
+          WHERE "status" IN ('pending', 'sending')`,
+      ],
+    },
   ];
 }
