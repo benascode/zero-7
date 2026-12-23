@@ -16,6 +16,10 @@ components:
   - ../../components/s3-keys
 
 # Template: secrets.env.example → secrets.env (gitignored)
+# Generated secrets carry the application label like everything else.
+generatorOptions:
+  labels:
+    app.kubernetes.io/part-of: zero7
 secretGenerator:
   - name: zero7-api-secrets
     namespace: zero7

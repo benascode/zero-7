@@ -19,7 +19,7 @@ type recorder struct{ calls []deploy.Cmd }
 func (r *recorder) Run(_ context.Context, c deploy.Cmd) ([]byte, error) {
 	r.calls = append(r.calls, c)
 	if len(c.Args) > 0 && c.Args[0] == "kustomize" {
-		return []byte("kind: Namespace\nmetadata: {name: zero7}\n---\nkind: Deployment\nmetadata: {name: a}\n"), nil
+		return []byte("kind: Namespace\nmetadata: {name: zero7, labels: {app.kubernetes.io/part-of: zero7}}\n---\nkind: Deployment\nmetadata: {name: a, labels: {app.kubernetes.io/part-of: zero7}}\n"), nil
 	}
 	if slices.Contains(c.Args, "verify") {
 		return []byte(`[{"critical":{"image":{"docker-manifest-digest":"sha256:` + strings.Repeat("a", 64) + `"}}}]`), nil

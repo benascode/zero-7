@@ -235,6 +235,7 @@ Kubernetes and OpenShift:
 
 ```bash
 zero7ctl render <aws|azure|gcp|openshift|onprem> --tag <git-sha>     # check the manifests
+zero7ctl capacity <aws|azure|gcp|openshift|onprem> --tag <git-sha>   # requests against a quota
 zero7ctl deploy <aws|azure|gcp|openshift|onprem> --tag <git-sha>     # setup, migrations, apps
 ```
 

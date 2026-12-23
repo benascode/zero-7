@@ -4,6 +4,7 @@ metadata:
   name: zero7-db
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-db
     app.kubernetes.io/component: database
 spec:
@@ -22,6 +23,7 @@ metadata:
   name: zero7-db
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-db
     app.kubernetes.io/component: database
 data:

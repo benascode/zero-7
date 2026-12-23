@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ImportOptions control an import.
@@ -60,7 +61,7 @@ type variantRef struct {
 // master data of existing variants follows the file as well.
 func Import(ctx context.Context, c *Client, rows []Row, o ImportOptions) (Summary, error) {
 	var sum Summary
-	cat, err := loadCatalogue(ctx, c)
+	cat, err := waitForCatalogue(ctx, c)
 	if err != nil {
 		return sum, err
 	}
@@ -204,6 +205,30 @@ func Import(ctx context.Context, c *Client, rows []Row, o ImportOptions) (Summar
 	return sum, nil
 }
 
+// errNoTaxZone: the API does not see the channel's tax zone yet. It caches channels for
+// about 30 s, so right after db:populate the zone shows up a little later.
+var errNoTaxZone = errors.New("the default channel has no tax zone (run db:populate)")
+
+// Waiting for the tax zone after db:populate: up to taxZoneTries looks, taxZonePause apart.
+var (
+	taxZoneTries = 13
+	taxZonePause = 5 * time.Second
+)
+
+func waitForCatalogue(ctx context.Context, c *Client) (*catalogue, error) {
+	for try := 1; ; try++ {
+		cat, err := loadCatalogue(ctx, c)
+		if !errors.Is(err, errNoTaxZone) || try == taxZoneTries {
+			return cat, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(taxZonePause):
+		}
+	}
+}
+
 func loadCatalogue(ctx context.Context, c *Client) (*catalogue, error) {
 	var out struct {
 		Facets struct {
@@ -244,8 +269,7 @@ func loadCatalogue(ctx context.Context, c *Client) (*catalogue, error) {
 		return nil, err
 	}
 	if out.Channel.TaxZone == nil {
-		// The API caches channels for about 30 s: right after db:populate it may not see the zone yet.
-		return nil, errors.New("the default channel has no tax zone yet (run db:populate; right after it, wait 30 s)")
+		return nil, errNoTaxZone
 	}
 	cat := &catalogue{facets: map[string]*facet{}, tax: map[string]string{}}
 	for _, f := range out.Facets.Items {

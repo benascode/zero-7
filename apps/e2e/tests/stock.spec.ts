@@ -1,6 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { expect, test, type APIResponse } from '@playwright/test';
 import { POS } from '../playwright.config.js';
 import { signInToTill, watchCsp } from './helpers.js';
+
+const CODE = '2900000000018'; // sample stock: Wollfleece-Overall 62
+
+interface StockView {
+  sku: string;
+  onHand: { shop: number; storeroom: number };
+  total: number;
+  minStock: number | null;
+  lastCost: number | null;
+}
 
 // Phone first: the stock app opens on a narrow screen.
 test.use({ viewport: { width: 420, height: 900 }, permissions: ['camera'], acceptDownloads: true });
@@ -24,7 +35,7 @@ test('labels from a camera scan and a partial stocktake with list', async ({ pag
   const scanned = page.getByText(/Gescannt: \d{13}/);
   await expect(scanned).toBeVisible({ timeout: 30_000 });
   const code = /\d{13}/.exec(await scanned.innerText())?.[0] ?? '';
-  expect(code).toBe('2900000000018');
+  expect(code).toBe(CODE);
   await page.getByRole('button', { name: 'Fertig' }).click();
   await expect(page.locator('nav[aria-label="Lager"]')).toContainText(/Etiketten \(\d+\)/);
   const [labels] = await Promise.all([
@@ -79,4 +90,83 @@ test('labels from a camera scan and a partial stocktake with list', async ({ pag
     else expect(content.toString('utf8')).toMatch(/^\uFEFF"code";"artikel";[\s\S]*"2900000000018"/);
   }
   expect(csp).toEqual([]);
+});
+
+test('goods receipt, transfer and reorder list', async ({ page }) => {
+  await signInToTill(page);
+  const json = async <T>(response: APIResponse): Promise<T> => {
+    expect(response.ok(), `${response.url()}: ${response.status()} ${await response.text()}`).toBe(
+      true,
+    );
+    return (await response.json()) as T;
+  };
+  const { data } = await json<{ data: { productVariants: { items: Array<{ id: string }> } } }>(
+    await page.request.post(`${POS}/admin-api`, {
+      data: {
+        query: `{ productVariants(options: { filter: { sku: { eq: "${CODE}" } } }) { items { id } } }`,
+      },
+    }),
+  );
+  const variantId = data.productVariants.items[0]?.id ?? '';
+  expect(variantId).not.toBe('');
+  const stock = async () =>
+    json<StockView>(await page.request.get(`${POS}/inventory/variants/${variantId}`));
+  const before = await stock();
+
+  // Goods receipt into the storeroom; a retry with the same request id books nothing twice.
+  const reference = `E2E WE ${Date.now()}`;
+  const receipt = {
+    variantId,
+    sku: CODE,
+    location: 'storeroom',
+    quantity: 3,
+    unitCost: 5500,
+    reference,
+    requestId: randomUUID(),
+  };
+  for (let i = 0; i < 2; i++) {
+    await json(await page.request.post(`${POS}/inventory/receipts`, { data: receipt }));
+  }
+  const lines = await json<Array<{ sku: string; quantity: number }>>(
+    await page.request.get(`${POS}/inventory/receipts/${encodeURIComponent(reference)}`),
+  );
+  expect(lines).toEqual([expect.objectContaining({ sku: CODE, quantity: 3 })]);
+
+  // Two pieces to the shop floor.
+  await json(
+    await page.request.post(`${POS}/inventory/transfers`, {
+      data: {
+        variantId,
+        sku: CODE,
+        from: 'storeroom',
+        to: 'shop',
+        quantity: 2,
+        reference,
+        requestId: randomUUID(),
+      },
+    }),
+  );
+  const after = await stock();
+  expect(after.onHand).toEqual({
+    shop: before.onHand.shop + 2,
+    storeroom: before.onHand.storeroom + 1,
+  });
+  expect(after.lastCost).toBe(5500);
+
+  // A minimum stock above the stock puts the article on the reorder list; then back.
+  const setMin = async (minStock: number | null) => {
+    const response = await page.request.put(`${POS}/inventory/variants/${variantId}`, {
+      data: { sku: CODE, minStock },
+    });
+    expect(response.status(), await response.text()).toBe(204);
+  };
+  try {
+    await setMin(after.total + 1);
+    const reorder = await json<StockView[]>(
+      await page.request.get(`${POS}/inventory/reorder-list`),
+    );
+    expect(reorder.map((v) => v.sku)).toContain(CODE);
+  } finally {
+    await setMin(before.minStock);
+  }
 });

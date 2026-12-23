@@ -1,0 +1,60 @@
+# APPUiO Cloud (managed OpenShift by VSHN): the platform's rules on top of the openshift
+# overlay. Add it after the other components:
+#   components: [..., ../../components/openshift, ../../components/appuio]
+# - The namespace keeps only labels the platform allows (a webhook refuses others; pod
+#   security comes from the platform).
+# - CPU requests at the fair-use ratio of about 5 GiB memory per core: requests above it
+#   are billed. Limits of 500m keep all pods within the organisation's CPU limit quota.
+#   Lower requests let the autoscalers (70 % of the request) add pods earlier.
+# With the plan's small quota add components/small-quota as well; zero7ctl capacity shows
+# what a configuration needs.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target: { kind: Namespace, name: zero7 }
+    patch: |-
+      - { op: remove, path: /metadata/labels }
+  - target: { kind: Deployment, name: zero7-api }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 100m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-inventory }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 35m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-notification }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 30m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-pos }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 35m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-pos-app }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 5m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-shop }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 75m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: Deployment, name: zero7-worker }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 75m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: StatefulSet, name: zero7-db }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 100m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: StatefulSet, name: zero7-nats }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 10m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { kind: StatefulSet, name: zero7-s3 }
+    patch: |-
+      - { op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 50m }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/cpu, value: 500m }
+  - target: { group: postgresql.cnpg.io, kind: Cluster, name: zero7-db }
+    patch: |-
+      - { op: replace, path: /spec/resources/requests/cpu, value: 100m }

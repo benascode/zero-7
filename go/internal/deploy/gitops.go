@@ -106,7 +106,7 @@ func GitOps(manifests []byte, t Target, rel Release) (map[string][]byte, error) 
 		files[dir+"/kustomization.yml"] = []byte("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - manifests.yml\n")
 		fmt.Fprintf(&root, "  - %s\n", dir)
 		fmt.Fprintf(&flux, "---\napiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n"+
-			"  name: zero7-%s\n  namespace: flux-system\nspec:\n  interval: 10m\n  retryInterval: 1m\n  timeout: 15m\n"+
+			"  name: zero7-%s\n  namespace: flux-system\n  labels:\n    app.kubernetes.io/part-of: zero7\nspec:\n  interval: 10m\n  retryInterval: 1m\n  timeout: 15m\n"+
 			"  path: ./%s\n  prune: true\n  wait: true\n  sourceRef:\n    kind: GitRepository\n    name: zero7-release\n",
 			dir[3:], dir)
 		if i > 0 {

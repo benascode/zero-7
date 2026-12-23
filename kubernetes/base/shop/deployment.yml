@@ -41,6 +41,11 @@ spec:
       containers:
         - name: shop
           image: zero7-shop
+          # Stay up a moment after the pod is marked terminating: routers and gateways send
+          # requests until they see the endpoint gone (otherwise empty responses on rollouts).
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
           ports:
             - name: http
               containerPort: 3001

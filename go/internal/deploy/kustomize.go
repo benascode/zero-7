@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Cmd is one external command.
@@ -83,6 +85,48 @@ func RenderWith(ctx context.Context, run Runner, k8sDir string, t Target, rel Re
 		return nil, err
 	}
 	return annotateConfig(out)
+}
+
+// PartOf is the application label of every zero-7 object; the OpenShift topology view and
+// label selectors (kubectl get all -l) group by it.
+const PartOf = "app.kubernetes.io/part-of"
+
+// CheckPartOf makes sure every object of zero-7 carries the application label: a resource
+// added without it would stay outside the group. Exempt are the namespace (platforms such
+// as APPUiO manage its labels themselves) and objects in other namespaces, which belong to
+// the platform and are only configured (e.g. the AWS VPC CNI settings in kube-system).
+//
+// It runs in zero7ctl render (CI), not in deploy or gitops: those also roll out older
+// commits (rollback), whose manifests may predate the label.
+func CheckPartOf(manifests []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(manifests))
+	var missing []string
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("parse manifests: %w", err)
+		}
+		if len(doc.Content) == 0 {
+			continue
+		}
+		meta := mapping(doc.Content[0], "metadata")
+		kind := scalar(doc.Content[0], "kind")
+		if ns := scalar(meta, "namespace"); kind == "Namespace" || (ns != "" && ns != "zero7") {
+			continue
+		}
+		if scalar(mapping(meta, "labels"), PartOf) != "zero7" {
+			missing = append(missing, kind+"/"+scalar(meta, "name"))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("objects without label %s=zero7 (add it to their metadata): %s",
+			PartOf, strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 var imageLine = regexp.MustCompile(`(?m)^\s*(?:-\s+)?image:\s*["']?([^\s"']+)`)
