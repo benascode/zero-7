@@ -122,6 +122,33 @@ func TestVerifyWithDockerMountsKeyAndRegistryLogin(t *testing.T) {
 	}
 }
 
+func TestVerifyWithDockerLeavesOutKeychainLogins(t *testing.T) {
+	for config, mounted := range map[string]bool{
+		`{"credsStore":"osxkeychain"}`:          false,
+		`{"credHelpers":{"ghcr.io":"desktop"}}`: false,
+		`not json`:                              false,
+		`{"auths":{"ghcr.io":{"auth":"eDp5"}},"credHelpers":{"gcr.io":"gcloud"}}`: true, // helper of another registry
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DOCKER_CONFIG", dir)
+		key := filepath.Join(dir, "k.pub")
+		if err := os.WriteFile(key, cosignPublicKey, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := &verifyRunner{}
+		if _, err := (Verifier{Run: r, Docker: "docker", KeyFile: key, Log: &bytes.Buffer{}}).Verify(context.Background(),
+			Release{Registry: DefaultRegistry, Tag: "v1"}); err != nil {
+			t.Fatal(err)
+		}
+		if args := strings.Join(r.cmds[0].Args, " "); strings.Contains(args, "DOCKER_CONFIG") != mounted {
+			t.Errorf("%s: mounted %v: %s", config, mounted, args)
+		}
+	}
+}
+
 func TestReleaseOfKeepsTheDigestOfRunningReplicas(t *testing.T) {
 	rel, err := releaseOf(DefaultRegistry + "/zero7-pos-app:v1@" + testDigest)
 	if err != nil {

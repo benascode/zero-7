@@ -219,7 +219,8 @@ from the optional secret `zero7-bexio`.
 
 ## Deployment
 
-Images are built and scanned by CI and pushed to `ghcr.io/benascode/zero-7/zero7-<app>:<git-sha>` from `main`.
+Images are built and scanned by CI and pushed to `ghcr.io/benascode/zero-7/zero7-<app>:<git-sha>` from `main`, for
+amd64 and arm64 (e.g. Macs with Apple chips run them natively).
 Build the tool once: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl`.
 
 | Target                         | Infrastructure                      | Guide                                                                              |
@@ -314,18 +315,19 @@ never pulled, not checked) skip it; `--skip-signature-check` turns the check off
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push to `main` and every pull
 request:
 
-| Job           | Checks                                                                                                                 |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `lint`        | Prettier, ESLint, TypeScript                                                                                           |
-| `test`        | unit tests, build of all apps                                                                                          |
-| `integration` | services and messaging against PostgreSQL 19 and NATS; all commerce migrations on an empty DB                          |
-| `go`          | `zero7ctl`: vet, race tests, cross builds, golangci-lint (Linux and Windows), govulncheck                              |
-| `manifests`   | all five overlays rendered and validated with kubeconform (incl. CRDs and OpenShift Routes); `tofu fmt` and `validate` |
-| `security`    | gitleaks (full history), Trivy configuration scan, `pnpm audit`                                                        |
-| `images`      | six images built and scanned with Trivy (every fixable finding fails); read-only token                                 |
-| `e2e`         | the whole stack on Docker Compose via `zero7ctl deploy compose`, then a ZAP baseline scan                              |
-| `publish`     | `main` only, after all jobs above: pushes the scanned images to GHCR (`:<sha>`, SBOM, provenance) and signs them       |
-| `promote`     | moves `:latest` once every image of the commit is pushed, scanned and signed                                           |
+| Job             | Checks                                                                                                                 |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `lint`          | Prettier, ESLint, TypeScript                                                                                           |
+| `test`          | unit tests, build of all apps                                                                                          |
+| `integration`   | services and messaging against PostgreSQL 19 and NATS; all commerce migrations on an empty DB                          |
+| `go`            | `zero7ctl`: vet, race tests, cross builds, golangci-lint (Linux and Windows), govulncheck                              |
+| `manifests`     | all five overlays rendered and validated with kubeconform (incl. CRDs and OpenShift Routes); `tofu fmt` and `validate` |
+| `security`      | gitleaks (full history), Trivy configuration scan, `pnpm audit`                                                        |
+| `images`        | six images for amd64 and arm64 (native runners) built and scanned with Trivy (every fixable finding fails); read-only  |
+| `e2e`           | the whole stack on Docker Compose via `zero7ctl deploy compose`, then a ZAP baseline scan                              |
+| `publish`       | `main` only, after all jobs above: pushes the scanned images per architecture to GHCR by digest (SBOM, provenance)     |
+| `publish-index` | joins both architectures into one index under `:<sha>` and signs it                                                    |
+| `promote`       | moves `:latest` once every image of the commit is pushed, scanned and signed                                           |
 
 Image signing needs two repository secrets: `COSIGN_PRIVATE_KEY` (the encrypted key from `cosign generate-key-pair`)
 and `COSIGN_PASSWORD`; the public half is `go/internal/deploy/cosign.pub`. Signatures carry no entry in the public

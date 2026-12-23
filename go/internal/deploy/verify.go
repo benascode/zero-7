@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 )
 
 // cosignPublicKey verifies the images CI signed with the project key (secret COSIGN_PRIVATE_KEY).
@@ -110,7 +111,8 @@ func (v Verifier) command(key, ref, tag string) Cmd {
 		// The registry login (~/.docker/config.json) is readable only by its owner.
 		run = append(run, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
 	}
-	if dir := dockerConfigDir(); dir != "" {
+	host, _, _ := strings.Cut(ref, "/")
+	if dir := dockerConfigDir(host); dir != "" {
 		run = append(run, "-v", dir+":/docker:ro", "-e", "DOCKER_CONFIG=/docker")
 	}
 	args[2] = "/cosign.pub"
@@ -118,7 +120,9 @@ func (v Verifier) command(key, ref, tag string) Cmd {
 	return Cmd{Name: v.Docker, Args: append(run, args...)}
 }
 
-func dockerConfigDir() string {
+// dockerConfigDir is the docker CLI configuration for the cosign container, or "" when the
+// login for host lives in a credential helper.
+func dockerConfigDir(host string) string {
 	dir := os.Getenv("DOCKER_CONFIG")
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -128,7 +132,19 @@ func dockerConfigDir() string {
 		dir = filepath.Join(home, ".docker")
 	}
 	// DOCKER_CONFIG is the operator's own setting, as for the docker CLI.
-	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil { //nolint:gosec // G703: trusted local path
+	data, err := os.ReadFile(filepath.Join(dir, "config.json")) //nolint:gosec // G703: trusted local path
+	if err != nil {
+		return ""
+	}
+	// Docker Desktop keeps logins in the system keychain (credsStore osxkeychain, wincred,
+	// desktop; or a credHelpers entry for the registry): the helper does not exist in the
+	// cosign container, and cosign would fail even for public images. Then cosign runs without
+	// the login; a private registry needs cosign installed on the host (--cosign) for the keychain.
+	var cfg struct {
+		CredsStore  string            `json:"credsStore"`
+		CredHelpers map[string]string `json:"credHelpers"`
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.CredsStore != "" || cfg.CredHelpers[host] != "" {
 		return ""
 	}
 	return dir
