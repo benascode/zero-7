@@ -2,9 +2,8 @@
 package cli
 
 import (
+	"bufio"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -24,8 +24,13 @@ import (
 	"github.com/benascode/zero-7/go/internal/stock"
 )
 
-// Version is set at build time (-ldflags "-X github.com/benascode/zero-7/go/internal/cli.Version=v1.2.3").
-var Version = "dev"
+// Version and Commit are set at build time by the release workflow
+// (-ldflags "-X github.com/benascode/zero-7/go/internal/cli.Version=v1.2.3 -X ...cli.Commit=<sha>").
+// Commit is the main commit whose signed images the release deploys.
+var (
+	Version = "dev"
+	Commit  = ""
+)
 
 type options struct {
 	root     string
@@ -47,6 +52,8 @@ type options struct {
 	scale         autoscaleOptions
 	load          loadtest.Config
 	stock         stockOptions
+	st            stackOptions
+	upd           updateOptions
 }
 
 type stockOptions struct {
@@ -79,9 +86,23 @@ type autoscaleOptions struct {
 // runner is replaced in tests.
 var runner = func(stderr io.Writer) deploy.Runner { return deploy.ExecRunner{Stderr: stderr} }
 
-// Execute runs the CLI with args and returns the process exit code.
+// Main runs zero7ctl as a program: without arguments on a terminal it shows the menu.
+func Main(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args []string) int {
+	in := bufio.NewReader(stdin)
+	tty := isTerminal(stdin)
+	if len(args) == 0 && tty {
+		return runMenu(ctx, in, stdout, stderr)
+	}
+	return execute(ctx, in, tty, stdout, stderr, args)
+}
+
+// Execute runs the CLI with args and no input, and returns the process exit code.
 func Execute(ctx context.Context, stdout, stderr io.Writer, args []string) int {
-	cmd := newRoot(stdout, stderr)
+	return execute(ctx, bufio.NewReader(strings.NewReader("")), false, stdout, stderr, args)
+}
+
+func execute(ctx context.Context, in *bufio.Reader, interactive bool, stdout, stderr io.Writer, args []string) int {
+	cmd := newRoot(in, interactive, stdout, stderr)
 	cmd.SetArgs(args)
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -90,18 +111,47 @@ func Execute(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 	return 0
 }
 
-func newRoot(stdout, stderr io.Writer) *cobra.Command {
+// isTerminal: input from a person (menu, questions), not from a pipe or file.
+var isTerminal = func(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true // the console; Windows has no file identity to tell NUL apart
+	}
+	// The null device is a character device too (zero7ctl < /dev/null, services).
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(st, null)
+}
+
+func versionString() string {
+	if len(Commit) >= 12 {
+		return Version + " (" + Commit[:12] + ")"
+	}
+	return Version
+}
+
+func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobra.Command {
+	// Started by double-click on Windows, zero7ctl shows its menu; cobra would refuse to run.
+	cobra.MousetrapHelpText = ""
 	o := &options{}
 	root := &cobra.Command{
-		Use:           "zero7ctl",
-		Short:         "Render, deploy, scale and load-test zero-7 on Kubernetes, OpenShift and Docker Compose",
-		Version:       Version,
+		Use:   "zero7ctl",
+		Short: "Render, deploy, scale and load-test zero-7 on Kubernetes, OpenShift and Docker Compose",
+		Long: "Render, deploy, scale and load-test zero-7 on Kubernetes, OpenShift and Docker Compose.\n" +
+			"Started without arguments on a terminal, it shows a menu for the local stack.",
+		Version:       versionString(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.PersistentFlags().StringVar(&o.root, "root", "", "repository root (default: found from the current directory)")
+	root.PersistentFlags().StringVar(&o.root, "root", "", "repository or stack root (default: ~/zero7 for release builds, else found from the current directory)")
 
 	signatureFlags := func(c *cobra.Command) {
 		c.Flags().StringVar(&o.cosign, "cosign", "", "cosign binary (default: from PATH, else the pinned cosign image through docker)")
@@ -209,7 +259,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		Short: "Create or renew the TLS certificate of PostgreSQL and NATS in the compose stack (docker-compose/tls)",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			root, err := repoRoot(o)
+			root, err := stackRoot(o)
 			if err != nil {
 				return err
 			}
@@ -236,7 +286,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			"stayed low. Caddy picks up new replicas by DNS. See docker-compose/zero7-autoscale.service.",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			root, err := repoRoot(o)
+			root, err := stackRoot(o)
 			if err != nil {
 				return err
 			}
@@ -261,6 +311,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	autoscaleCmd.Flags().StringToIntVar(&o.scale.max, "max", nil, "override the maximum replicas, e.g. --max api=6,shop=6")
 	autoscaleCmd.Flags().BoolVar(&o.scale.once, "once", false, "measure and scale once, then exit")
 	composeCmd.AddCommand(certsCmd, autoscaleCmd)
+	composeCmd.AddCommand(newStackCmds(o, in, interactive, stdout, stderr)...)
 
 	secretCmd := &cobra.Command{
 		Use:   "secret",
@@ -270,19 +321,12 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			if o.bytes < 32 || o.bytes > 1024 {
 				return fmt.Errorf("--bytes must be between 32 and 1024")
 			}
-			// nats-server parses values substituted from the environment, so a secret
-			// starting with a digit or "-" is read as a number and fails; begin with a letter.
-			b := make([]byte, o.bytes)
-			for {
-				if _, err := rand.Read(b); err != nil {
-					return err
-				}
-				s := base64.RawURLEncoding.EncodeToString(b)
-				if c := s[0]; c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
-					_, err := fmt.Fprintln(stdout, s)
-					return err
-				}
+			s, err := deploy.Secret(o.bytes)
+			if err != nil {
+				return err
 			}
+			_, err = fmt.Fprintln(stdout, s)
+			return err
 		},
 	}
 	secretCmd.Flags().IntVar(&o.bytes, "bytes", 48, "number of random bytes")
@@ -319,7 +363,8 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	_ = loadCmd.MarkFlagRequired("shop-url")
 	_ = loadCmd.MarkFlagRequired("api-url")
 
-	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr))
+	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr),
+		newUpdateCmd(o, stdout, stderr))
 	return root
 }
 
@@ -425,7 +470,15 @@ func runGitOps(ctx context.Context, o *options, name, out string, stdout, stderr
 }
 
 func runDeploy(ctx context.Context, o *options, name string, stdout, stderr io.Writer) error {
-	t, root, err := targetAndRoot(o, name)
+	t, err := deploy.ParseTarget(name)
+	if err != nil {
+		return err
+	}
+	// Release builds keep the compose stack in ~/zero7, without a repository checkout.
+	root, err := repoRoot(o)
+	if t == deploy.Compose {
+		root, err = stackRoot(o)
+	}
 	if err != nil {
 		return err
 	}

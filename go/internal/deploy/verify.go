@@ -55,23 +55,11 @@ func (v Verifier) Verify(ctx context.Context, rel Release) (Release, error) {
 	if err := rel.Validate(); err != nil {
 		return rel, err
 	}
-	key := v.KeyFile
-	if key == "" {
-		f, err := os.CreateTemp("", "zero7-cosign-*.pub")
-		if err != nil {
-			return rel, err
-		}
-		defer func() { _ = os.Remove(f.Name()) }()
-		_, werr := f.Write(cosignPublicKey)
-		if err := errors.Join(werr, f.Close()); err != nil {
-			return rel, fmt.Errorf("write public key: %w", err)
-		}
-		key = f.Name()
-	}
-	key, err := filepath.Abs(key)
+	key, cleanup, err := v.keyFile()
 	if err != nil {
 		return rel, err
 	}
+	defer cleanup()
 	pinned := Release{Registry: rel.Registry, Tag: rel.Tag, Digests: map[string]string{}}
 	for _, img := range Images {
 		ref := rel.Registry + "/" + img + ":" + rel.Tag
@@ -92,6 +80,71 @@ func (v Verifier) Verify(ctx context.Context, rel Release) (Release, error) {
 	return pinned, nil
 }
 
+// VerifyBlob checks a file that CI signed with the project key (cosign sign-blob --bundle),
+// such as the checksums of a zero7ctl release.
+func (v Verifier) VerifyBlob(ctx context.Context, file, sigBundle string) error {
+	key, cleanup, err := v.keyFile()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if file, err = filepath.Abs(file); err != nil {
+		return err
+	}
+	if sigBundle, err = filepath.Abs(sigBundle); err != nil {
+		return err
+	}
+	args := []string{"verify-blob", "--key", key, "--bundle", sigBundle, "--rekor-threshold=0", "--timestamp-threshold=0", file}
+	cmd := Cmd{Name: v.Cosign, Args: args}
+	if v.Cosign == "" {
+		run := append(v.containerArgs(), "-v", key+":/cosign.pub:ro", "-v", file+":/blob:ro",
+			"-v", sigBundle+":/blob.sigstore.json:ro", CosignImage)
+		cmd = Cmd{Name: v.Docker, Args: append(run, "verify-blob", "--key", "/cosign.pub", "--bundle",
+			"/blob.sigstore.json", "--rekor-threshold=0", "--timestamp-threshold=0", "/blob")}
+	}
+	if _, err := v.Run.Run(ctx, cmd); err != nil {
+		return fmt.Errorf("signature of %s not valid: %w", filepath.Base(file), err)
+	}
+	fmt.Fprintf(v.Log, "-> signature ok: %s\n", filepath.Base(file))
+	return nil
+}
+
+// keyFile returns the public key as a file: KeyFile, or the built-in key in a temporary file.
+func (v Verifier) keyFile() (string, func(), error) {
+	if v.KeyFile != "" {
+		p, err := filepath.Abs(v.KeyFile)
+		return p, func() {}, err
+	}
+	f, err := os.CreateTemp("", "zero7-cosign-*.pub")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.Remove(f.Name()) }
+	_, werr := f.Write(cosignPublicKey)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("write public key: %w", err)
+	}
+	// Docker needs an absolute source for the bind mount (TMPDIR may be relative).
+	p, err := filepath.Abs(f.Name())
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return p, cleanup, nil
+}
+
+// containerArgs starts the cosign container: read-only, no privileges, as the calling user.
+func (v Verifier) containerArgs() []string {
+	run := []string{"run", "--rm", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp",
+		"--security-opt", "no-new-privileges"}
+	if runtime.GOOS != "windows" {
+		// The registry login (~/.docker/config.json) is readable only by its owner.
+		run = append(run, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
+	}
+	return run
+}
+
 // commitPattern: a full commit SHA tag, whose signature must name that commit.
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -105,12 +158,7 @@ func (v Verifier) command(key, ref, tag string) Cmd {
 	if v.Cosign != "" {
 		return Cmd{Name: v.Cosign, Args: args}
 	}
-	run := []string{"run", "--rm", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp",
-		"--security-opt", "no-new-privileges", "-v", key + ":/cosign.pub:ro"}
-	if runtime.GOOS != "windows" {
-		// The registry login (~/.docker/config.json) is readable only by its owner.
-		run = append(run, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
-	}
+	run := append(v.containerArgs(), "-v", key+":/cosign.pub:ro")
 	host, _, _ := strings.Cut(ref, "/")
 	if dir := dockerConfigDir(host); dir != "" {
 		run = append(run, "-v", dir+":/docker:ro", "-e", "DOCKER_CONFIG=/docker")

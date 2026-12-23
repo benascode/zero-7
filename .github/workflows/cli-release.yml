@@ -1,0 +1,112 @@
+---
+# zero7ctl release: a tag v1.2.3 on a main commit whose images CI published builds zero7ctl for
+# macOS, Linux and Windows (amd64, arm64) with the stack files of that commit built in, signs
+# the checksums with the project key and publishes a GitHub release. The binaries deploy the
+# signed images of that commit (zero7ctl compose up) and update themselves (zero7ctl update).
+name: zero7ctl release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Same version as zero7ctl (go/internal/deploy/verify.go), which checks the signatures.
+  COSIGN_IMAGE: ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the tag must look like v1.2.3"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$TAG is not a commit of main"; exit 1; }
+      # The release deploys the images of its commit: CI must have published and signed them.
+      - name: Check the signed images of the commit
+        run: |
+          for app in api shop pos-app inventory notification pos; do
+            docker run --rm --read-only --tmpfs /tmp -e HOME=/tmp \
+              -v "$PWD/go/internal/deploy/cosign.pub:/cosign.pub:ro" "$COSIGN_IMAGE" \
+              verify --key /cosign.pub --rekor-threshold=0 --timestamp-threshold=0 -a "commit=$GITHUB_SHA" \
+              "ghcr.io/$GITHUB_REPOSITORY/zero7-$app:$GITHUB_SHA" > /dev/null
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Build zero7ctl
+        run: |
+          go -C go generate ./internal/bundle
+          go -C go test -tags bundle ./internal/bundle ./internal/cli
+          mkdir -p "$RUNNER_TEMP/dist"
+          pkg=github.com/benascode/zero-7/go/internal/cli
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            out="zero7ctl-$goos-$goarch"
+            [[ "$goos" == windows ]] && out="$out.exe"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go -C go build -tags bundle -trimpath \
+              -ldflags "-s -w -X $pkg.Version=$TAG -X $pkg.Commit=$GITHUB_SHA" \
+              -o "$RUNNER_TEMP/dist/$out" ./cmd/zero7ctl
+          done
+          cd "$RUNNER_TEMP/dist"
+          # zero7ctl update checks that the signed files name the release it asked for.
+          printf '%s %s\n' "$TAG" "$GITHUB_SHA" > version.txt
+          sha256sum zero7ctl-* version.txt > checksums.txt
+      # Same key and signing config as the images (no transparency log entry); zero7ctl update
+      # checks this signature with the public key built in.
+      - name: Sign the checksums
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: >-
+          docker run --rm --read-only --user "$(id -u):$(id -g)" -e HOME=/tmp
+          -e COSIGN_PRIVATE_KEY -e COSIGN_PASSWORD
+          -v "$PWD/ci/cosign-signing-config.json:/signing-config.json:ro" -v "$RUNNER_TEMP/dist:/dist"
+          --tmpfs /tmp "$COSIGN_IMAGE"
+          sign-blob --yes --key env://COSIGN_PRIVATE_KEY --signing-config /signing-config.json
+          --bundle /dist/checksums.txt.sigstore.json /dist/checksums.txt
+      # Same user as the signing step: cosign writes the bundle readable by its owner only.
+      - name: Check the signature with the public key
+        run: >-
+          docker run --rm --read-only --user "$(id -u):$(id -g)" --tmpfs /tmp -e HOME=/tmp
+          -v "$PWD/go/internal/deploy/cosign.pub:/cosign.pub:ro" -v "$RUNNER_TEMP/dist:/dist:ro"
+          "$COSIGN_IMAGE"
+          verify-blob --key /cosign.pub --bundle /dist/checksums.txt.sigstore.json
+          --rekor-threshold=0 --timestamp-threshold=0 /dist/checksums.txt
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          zero7ctl $TAG deploys the signed images of commit \`$GITHUB_SHA\`.
+
+          macOS (Apple chips), in Terminal:
+
+          \`\`\`sh
+          curl -fsSLo zero7ctl https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/zero7ctl-darwin-arm64 && chmod +x zero7ctl && ./zero7ctl
+          \`\`\`
+
+          Other platforms: replace \`darwin-arm64\` with \`darwin-amd64\`, \`linux-amd64\`, \`linux-arm64\`,
+          \`windows-amd64.exe\` or \`windows-arm64.exe\`. Started without arguments, zero7ctl shows a menu.
+          \`checksums.txt\` is signed with the project key (\`checksums.txt.sigstore.json\`, cosign).
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "zero7ctl $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/dist/*
