@@ -4,6 +4,8 @@ package httpx
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"net"
 	"net/http"
 	"time"
@@ -26,4 +28,15 @@ func Transport(connectTo string, insecure bool) *http.Transport {
 		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in flag --insecure
 	}
 	return t
+}
+
+// TrustOnly makes t accept only certificates issued by the CA in caPEM, e.g. the local CA
+// Caddy uses for *.localhost hosts.
+func TrustOnly(t *http.Transport, caPEM []byte) error {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("no CA certificate in PEM data")
+	}
+	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return nil
 }

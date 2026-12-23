@@ -227,8 +227,36 @@ func (a *Autoscaler) envFile() string {
 }
 
 func composeBase(dir, env string) []string {
-	return []string{"compose", "--project-name", ComposeProject, "--project-directory", dir,
+	args := []string{"compose", "--project-name", ComposeProject, "--project-directory", dir,
 		"--env-file", env, "-f", filepath.Join(dir, "compose.yml")}
+	// Always for a localhost stack: compose fails when the file is missing, nothing gets published.
+	if IsLocalStack(env) {
+		args = append(args, "-f", filepath.Join(dir, LocalhostOverride))
+	}
+	return args
+}
+
+// LocalhostOverride binds Caddy to the loopback address; used when every host of the stack
+// ends in .localhost (zero7ctl compose init --domain localhost).
+const LocalhostOverride = "compose.localhost.yml"
+
+// IsLocalStack reports whether all hosts in the settings file end in .localhost.
+func IsLocalStack(envFile string) bool {
+	env, err := ReadEnv(envFile)
+	if err != nil {
+		return false
+	}
+	for _, k := range []string{"SHOP_HOST", "API_HOST", "POS_HOST"} {
+		if !IsLocalHost(env[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsLocalHost reports whether host is localhost or a name below it (browsers resolve these to the loopback address).
+func IsLocalHost(host string) bool {
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 // runningContainers lists the running containers of the production compose project.

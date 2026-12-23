@@ -102,6 +102,8 @@ services:
     ports: ['80:80', '443:443', '443:443/udp']
     environment:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+      # Set by zero7ctl deploy: a changed Caddyfile recreates the container (read at start only).
+      ZERO7_CADDY_CONFIG: ${ZERO7_CADDY_CONFIG:-}
       SHOP_HOST: ${SHOP_HOST}
       API_HOST: ${API_HOST}
       POS_HOST: ${POS_HOST}

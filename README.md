@@ -221,7 +221,8 @@ from the optional secret `zero7-bexio`.
 
 Images are built and scanned by CI and pushed to `ghcr.io/benascode/zero-7/zero7-<app>:<git-sha>` from `main`, for
 amd64 and arm64 (e.g. Macs with Apple chips run them natively).
-Build the tool once: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl`.
+Download `zero7ctl` from the [releases](https://github.com/benascode/zero-7/releases) (see
+[Single host](#single-host-docker-compose)) or build it from the repository: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl`.
 
 | Target                         | Infrastructure                      | Guide                                                                              |
 | ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------------- |
@@ -245,12 +246,52 @@ Flux in the cluster applies it in the same order (`zero7ctl gitops`, see
 [`kubernetes/README.md`](kubernetes/README.md#gitops-argo-cd-or-flux)). No runner needs access to the Kubernetes
 API.
 
-Docker Compose (Caddy with Let's Encrypt in front):
+### Single host (Docker Compose)
+
+Caddy terminates TLS in front: Let's Encrypt for a real domain, its own CA for `*.localhost`. Needs Docker (Docker
+Desktop on macOS and Windows). A release of `zero7ctl` carries the stack files of its commit and deploys that
+commit's signed images, so no repository checkout is needed. On a Mac with Apple chips:
+
+```bash
+curl -fsSLo zero7ctl https://github.com/benascode/zero-7/releases/latest/download/zero7ctl-darwin-arm64 && chmod +x zero7ctl
+./zero7ctl
+```
+
+Other platforms: `zero7ctl-darwin-amd64`, `-linux-amd64`, `-linux-arm64`, `-windows-amd64.exe`, `-windows-arm64.exe`.
+Started without arguments, `zero7ctl` shows a menu; every entry is also a command:
+
+| Command                                                  | Does                                                                                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Command                                                  | Does                                                                                                                            |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------                        |
+| `zero7ctl compose setup`                                 | first start: `init`, `up` and `seed` in one step                                                                                |
+| `zero7ctl compose init`                                  | writes the stack to `~/zero7` (`ZERO7_HOME`) and `docker-compose/.env` with new secrets; asks for store name, e-mail and domain |
+| `zero7ctl compose up`                                    | checks the signatures, then starts or updates the stack with the release images                                                 |
+| `zero7ctl compose seed`                                  | base data (populate); on `localhost` also the fictional sample stock, released to the shop                                      |
+| `zero7ctl compose open`                                  | opens shop, till and dashboard in the browser                                                                                   |
+| `zero7ctl compose password`                              | copies the password of `superadmin` to the clipboard (never printed)                                                            |
+| `zero7ctl compose status`, `logs [-f] [service]`, `down` | containers, logs, stop (data and settings stay)                                                                                 |
+| `zero7ctl update`                                        | replaces `zero7ctl` with the latest release (signed checksums checked), then runs `compose up`                                  |
+
+Domain `localhost` (the default) gives `www.localhost`, `api.localhost` and `kasse.localhost` on this computer only:
+Caddy listens on the loopback address (`docker-compose/compose.localhost.yml`), uses its own CA, and `init` turns on
+the demo payment (`PAYMENT_DEMO=true`). A real domain gets Let's Encrypt, no demo payment and no sample stock (both
+can be forced with `--demo-payment`, `--sample`). Mail stays off (`EMAIL_DISABLED=true`) until SMTP is set in
+`docker-compose/.env`. One stack per computer: when `init` finds the data of another one (Docker volumes
+`zero7-prod_*`), it stops; `--adopt <its .env>` keeps that data, `--delete-old-data` deletes it.
+
+To check a download by hand, fetch `checksums.txt` and `checksums.txt.sigstore.json` of the release, then:
+`cosign verify-blob --key go/internal/deploy/cosign.pub --bundle checksums.txt.sigstore.json --rekor-threshold=0
+--timestamp-threshold=0 checksums.txt` and compare `shasum -a 256 zero7ctl` with the line of your file in
+`checksums.txt` (e.g. `zero7ctl-darwin-arm64`).
+
+From a repository checkout (a development build of `zero7ctl`) the same commands work on `docker-compose/` of the
+repository, with `--tag <git-sha>` for `up`; or by hand:
 
 ```bash
 cp docker-compose/.env.example docker-compose/.env && chmod 600 docker-compose/.env   # fill in
 zero7ctl deploy compose --tag <git-sha>
-docker compose -p zero7-prod exec api /nodejs/bin/node dist/scripts/populate.js     # base data (idempotent)
+zero7ctl compose seed                                                                 # base data (idempotent)
 ```
 
 The Compose deploy writes a TLS certificate for PostgreSQL and NATS, pulls the release, runs database setup and
@@ -320,7 +361,7 @@ request:
 | `lint`          | Prettier, ESLint, TypeScript                                                                                           |
 | `test`          | unit tests, build of all apps                                                                                          |
 | `integration`   | services and messaging against PostgreSQL 19 and NATS; all commerce migrations on an empty DB                          |
-| `go`            | `zero7ctl`: vet, race tests, cross builds, golangci-lint (Linux and Windows), govulncheck                              |
+| `go`            | `zero7ctl`: vet, race tests, release builds with the stack files, golangci-lint (Linux and Windows), govulncheck       |
 | `manifests`     | all five overlays rendered and validated with kubeconform (incl. CRDs and OpenShift Routes); `tofu fmt` and `validate` |
 | `security`      | gitleaks (full history), Trivy configuration scan, `pnpm audit`                                                        |
 | `images`        | six images for amd64 and arm64 (native runners) built and scanned with Trivy (every fixable finding fails); read-only  |
@@ -333,6 +374,11 @@ Image signing needs two repository secrets: `COSIGN_PRIVATE_KEY` (the encrypted 
 and `COSIGN_PASSWORD`; the public half is `go/internal/deploy/cosign.pub`. Signatures carry no entry in the public
 Sigstore transparency log (`ci/cosign-signing-config.json`). To rotate the key, replace both secrets and the public key
 in one change; images signed with the old key no longer verify.
+
+A tag `v1.2.3` on a `main` commit whose images are published starts **zero7ctl release**
+([`.github/workflows/cli-release.yml`](.github/workflows/cli-release.yml)): it checks the signed images of the commit,
+builds `zero7ctl` for macOS, Linux and Windows (amd64, arm64) with the stack files and the commit built in, signs
+`checksums.txt` with the same key (`checksums.txt.sigstore.json`) and publishes a GitHub release.
 
 The same checks (except `e2e`) run on GitLab CI with [`ci/gitlab-ci.yml`](ci/gitlab-ci.yml) as a fallback. Versions
 are pinned (actions by commit SHA, images by digest) and updated by hand; there is no Dependabot or Renovate.
@@ -389,7 +435,7 @@ Integration tests run when `ZERO7_IT_DATABASE_URL` (and for messaging `ZERO7_IT_
 | `packages/contracts`                              | Versioned event contracts (zod)                                      |
 | `packages/messaging`                              | Outbox, inbox, NATS JetStream                                        |
 | `packages/service-kit`                            | Shared service runtime: settings, PostgreSQL, migrations, staff auth |
-| `go/`                                             | `zero7ctl`: render, deploy, autoscale, load test, stock, secrets     |
+| `go/`                                             | `zero7ctl`: render, deploy, local stack, update, autoscale, stock    |
 | `dockerfiles/`, `docker-compose/`                 | Images and the single-host stack                                     |
 | `kubernetes/`, `tofu/`                            | Kustomize base/components/overlays, OpenTofu per cloud               |
 | `ci/`, `lint/`, `docs/`                           | CI configuration, linter settings, ADRs, specs, operations           |

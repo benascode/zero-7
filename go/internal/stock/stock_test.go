@@ -116,6 +116,7 @@ type fakeStack struct {
 	tax      map[string]string
 	channels map[string][]string
 	updates  []string
+	released []string
 }
 
 func newFake() *fakeStack {
@@ -252,6 +253,26 @@ func (f *fakeStack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.Product.ID = product
 		f.variants[v.SKU] = v
 		reply(map[string]any{"captureProduct": v})
+	case strings.Contains(q, "channels(options"):
+		reply(map[string]any{"channels": map[string]any{"items": []any{
+			map[string]any{"id": "1", "code": "__default_channel__"}, map[string]any{"id": "2", "code": "shop"}}}})
+	case strings.Contains(q, "productVariants(options"):
+		var items []any
+		for _, s := range req.Variables["s"].([]any) {
+			if v, ok := f.variants[s.(string)]; ok {
+				items = append(items, map[string]any{"sku": v.SKU, "productId": v.Product.ID})
+			}
+		}
+		reply(map[string]any{"productVariants": map[string]any{"items": items}})
+	case strings.Contains(q, "assignProductsToChannel"):
+		if req.Variables["c"] != "2" {
+			http.Error(w, "wrong channel", http.StatusBadRequest)
+			return
+		}
+		for _, p := range req.Variables["p"].([]any) {
+			f.released = append(f.released, p.(string))
+		}
+		reply(map[string]any{"assignProductsToChannel": []any{}})
 	default:
 		http.Error(w, "unexpected query: "+q, http.StatusBadRequest)
 	}
@@ -541,5 +562,26 @@ func TestImportWaitsForTheTaxZone(t *testing.T) {
 	f.noZone = 3
 	if _, err := Import(context.Background(), testClient(t, f), rows, ImportOptions{Reference: "o", DryRun: true}); !errors.Is(err, errNoTaxZone) {
 		t.Fatalf("want errNoTaxZone after all looks, got %v", err)
+	}
+}
+
+func TestReleaseAssignsEachProductOnce(t *testing.T) {
+	f := newFake()
+	c := testClient(t, f)
+	for i, sku := range []string{"2900000000018", "2900000000025", "2900000000049"} {
+		v := variantRef{ID: fmt.Sprint(i), SKU: sku}
+		v.Product.ID = map[bool]string{true: "p-a", false: "p-b"}[i < 2]
+		f.variants[sku] = v
+	}
+	n, err := Release(context.Background(), c, []string{"2900000000018", "2900000000025", "2900000000049", "2900000000018"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 || strings.Join(f.released, ",") != "p-a,p-b" {
+		t.Fatalf("released %d: %v", n, f.released)
+	}
+	if _, err := Release(context.Background(), c, []string{"2900000000018", "2900000000056"}); err == nil ||
+		!strings.Contains(err.Error(), "1 of 2 variants not found") {
+		t.Fatalf("missing variant: %v", err)
 	}
 }

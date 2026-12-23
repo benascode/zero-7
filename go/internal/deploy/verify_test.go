@@ -167,3 +167,34 @@ func TestEmbeddedCosignKeyIsAPublicKey(t *testing.T) {
 		t.Fatal("cosign.pub is not a PEM public key")
 	}
 }
+
+func TestVerifyBlob(t *testing.T) {
+	dir := t.TempDir()
+	file, sig := filepath.Join(dir, "checksums.txt"), filepath.Join(dir, "checksums.txt.sigstore.json")
+	r := &verifyRunner{}
+	var log bytes.Buffer
+	if err := (Verifier{Run: r, Docker: "docker", Log: &log}).VerifyBlob(context.Background(), file, sig); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(r.cmds[0].Args, " ")
+	for _, want := range []string{"run --rm --read-only", file + ":/blob:ro", sig + ":/blob.sigstore.json:ro",
+		CosignImage + " verify-blob --key /cosign.pub --bundle /blob.sigstore.json --rekor-threshold=0 --timestamp-threshold=0 /blob"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing %q in %s", want, args)
+		}
+	}
+	if strings.Contains(args, "/docker") {
+		t.Errorf("registry login mounted for a file: %s", args)
+	}
+	r = &verifyRunner{}
+	if err := (Verifier{Run: r, Cosign: "/usr/bin/cosign", Log: &log}).VerifyBlob(context.Background(), file, sig); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.cmds[0]; c.Name != "/usr/bin/cosign" || c.Args[0] != "verify-blob" || c.Args[len(c.Args)-1] != file {
+		t.Errorf("cosign command %v", c)
+	}
+	r = &verifyRunner{fail: "/blob"}
+	if err := (Verifier{Run: r, Docker: "docker", Log: &log}).VerifyBlob(context.Background(), file, sig); err == nil {
+		t.Error("failed verification accepted")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -36,6 +37,19 @@ type ComposeStack struct {
 	DryRun bool
 }
 
+// EnvPath is the settings file of the stack: EnvFile, or .env in Dir.
+func (c ComposeStack) EnvPath() string {
+	if c.EnvFile != "" {
+		return c.EnvFile
+	}
+	return filepath.Join(c.Dir, ".env")
+}
+
+// Command is a docker compose command on the stack, e.g. Command("ps").
+func (c ComposeStack) Command(args ...string) Cmd {
+	return Cmd{Name: c.Docker, Args: append(composeBase(c.Dir, c.EnvPath()), args...)}
+}
+
 // CheckEnvFile requires the settings file to exist and to be private to its owner.
 func CheckEnvFile(path string) error {
 	st, err := os.Stat(path)
@@ -45,7 +59,8 @@ func CheckEnvFile(path string) error {
 	if !st.Mode().IsRegular() {
 		return fmt.Errorf("settings file %s is not a regular file", path)
 	}
-	if st.Mode().Perm()&0o077 != 0 {
+	// Windows keeps access in ACLs (the profile directory is private); Go shows no Unix mode there.
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("settings file %s is readable by others (mode %04o); run: chmod 600 %s", path, st.Mode().Perm(), path)
 	}
 	return nil
@@ -63,12 +78,13 @@ func (c ComposeStack) Deploy(ctx context.Context, rel Release) error {
 	if !slices.Contains([]string{"always", "missing", "never"}, pull) {
 		return fmt.Errorf("invalid pull policy %q (always, missing or never)", pull)
 	}
-	env := c.EnvFile
-	if env == "" {
-		env = filepath.Join(c.Dir, ".env")
-	}
+	env := c.EnvPath()
 	if err := CheckEnvFile(env); err != nil {
 		return err
+	}
+	// A localhost stack must not be published on the network.
+	if _, err := os.Stat(filepath.Join(c.Dir, LocalhostOverride)); IsLocalStack(env) && err != nil {
+		return fmt.Errorf("the hosts end in .localhost, but %s is missing: %w", LocalhostOverride, err)
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -104,11 +120,15 @@ func (c ComposeStack) Deploy(ctx context.Context, rel Release) error {
 
 	// The release given on the command line wins over values in the settings file.
 	rv := rel.Env()
-	natsConfig, err := natsConfigDigest(c.Dir)
+	natsConfig, err := configDigest(c.Dir, "nats.conf")
 	if err != nil {
 		return err
 	}
-	rv = append(rv, "ZERO7_NATS_CONFIG="+natsConfig)
+	caddyConfig, err := configDigest(c.Dir, "Caddyfile")
+	if err != nil {
+		return err
+	}
+	rv = append(rv, "ZERO7_NATS_CONFIG="+natsConfig, "ZERO7_CADDY_CONFIG="+caddyConfig)
 	args := append(composeBase(c.Dir, env), "up", "--detach")
 	if rel.Registry == LocalRegistry {
 		// The project images carry pull_policy never (ZERO7_PULL_POLICY); "--pull" would
@@ -194,11 +214,12 @@ func tlsDigest(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// natsConfigDigest identifies nats.conf. NATS reads it (logins, permissions) only at start;
-// the digest is part of the nats service's environment, so compose recreates the container
-// when the file changes, before the services that need the new permissions start.
-func natsConfigDigest(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "nats.conf"))
+// configDigest identifies a configuration file that a service reads only at start (nats.conf:
+// logins and permissions; Caddyfile: hosts and routes). The digest is part of the service's
+// environment, so compose recreates the container when the file changes; for NATS before the
+// services that need the new permissions start.
+func configDigest(dir, name string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

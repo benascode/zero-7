@@ -58,3 +58,6 @@ docker-compose/.zero7.lock
 # Playwright output
 apps/e2e/results/
 apps/e2e/report/
+
+# zero7ctl release builds: stack files copied by go generate (go/internal/bundle)
+go/internal/bundle/files/
