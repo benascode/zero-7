@@ -4,6 +4,7 @@ metadata:
   name: zero7-s3
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-s3
     app.kubernetes.io/component: object-storage
 spec:

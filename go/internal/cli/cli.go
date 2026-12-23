@@ -168,11 +168,41 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// CI renders every target with this command: new objects must carry the label.
+			if err := deploy.CheckPartOf(out); err != nil {
+				return err
+			}
 			_, err = stdout.Write(out)
 			return err
 		},
 	}
 	release(renderCmd)
+
+	capacityCmd := &cobra.Command{
+		Use:   "capacity <aws|azure|gcp|openshift|onprem>",
+		Short: "Show the resource requests of a target to compare with a namespace quota",
+		Long: "Renders the target and adds up the requests of every workload at its autoscaler's minimum and\n" +
+			"maximum. The peak includes the extra pods of a rolling update and all jobs: a quota below it\n" +
+			"refuses pods when the autoscalers scale out, and a rollout stalls.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			t, root, err := targetAndRoot(o, args[0])
+			if err != nil {
+				return err
+			}
+			out, err := deploy.Render(c.Context(), runner(stderr), filepath.Join(root, "kubernetes"), t,
+				deploy.Release{Registry: o.registry, Tag: o.tag}, o.kubectl)
+			if err != nil {
+				return err
+			}
+			cp, err := deploy.MeasureCapacity(out)
+			if err != nil {
+				return err
+			}
+			return deploy.WriteCapacity(stdout, cp)
+		},
+	}
+	release(capacityCmd)
 
 	certsCmd := &cobra.Command{
 		Use:   "certs",
@@ -289,7 +319,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	_ = loadCmd.MarkFlagRequired("shop-url")
 	_ = loadCmd.MarkFlagRequired("api-url")
 
-	root.AddCommand(deployCmd, gitopsCmd, renderCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr))
+	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr))
 	return root
 }
 

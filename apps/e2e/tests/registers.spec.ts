@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { LOCAL } from '../playwright.config.js';
 import { signInToTill, watchCsp } from './helpers.js';
 
 const TABLET = { width: 1024, height: 768 };
@@ -86,7 +87,14 @@ test('store management creates registers and pairs a device that sells', async (
   const receiptView = device.getByRole('dialog', { name: `Beleg ${cashNumber}` });
   const paper = receiptView.locator('.receipt-paper');
   await expect(paper).toContainText(`Beleg ${cashNumber}`);
-  await expect(paper).toContainText('Preise inkl. MWST');
+  // The VAT summary belongs on the receipt of a VAT-registered store only: a UID with the
+  // suffix MWST, TVA or IVA (STORE_UID, vatRegistered in @zero7/shared).
+  const vatRegistered = /CHE-\d{3}\.\d{3}\.\d{3} (MWST|TVA|IVA)/.test(await paper.innerText());
+  // The Compose stack of CI sets a registered UID: there the summary is checked, not skipped.
+  if (process.env.CI && LOCAL)
+    expect(vatRegistered, 'receipt without the STORE_UID of CI').toBe(true);
+  if (vatRegistered) await expect(paper).toContainText('Preise inkl. MWST');
+  else await expect(paper).not.toContainText('Preise inkl. MWST');
   await expect(paper).toContainText('Bezahlt (Bar)');
   await receiptView.getByPlaceholder('E-Mail der Kundin oder des Kunden').fill('kunde@example.com');
   await receiptView.getByRole('button', { name: 'Senden' }).click();

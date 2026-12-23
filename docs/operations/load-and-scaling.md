@@ -79,7 +79,9 @@ zero7ctl loadtest --shop-url https://www.localhost --api-url https://api.localho
 
 Cart visits create active orders and use the session store. Run load tests against
 staging or a local stack, never against production during opening hours. The catalogue
-needs at least one enabled product in the shop channel.
+needs at least one enabled product in the shop channel. The load test comes from one address: the
+rate limits per client address apply to it (Envoy Gateway 1200 requests per minute,
+OpenShift routes 300 in 10 seconds); raise them on staging for the test.
 
 ### Reference result
 

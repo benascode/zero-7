@@ -205,11 +205,12 @@ jobs:
               -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               - < "$RUNNER_TEMP/$target.yml"
           done
-      # The postgres-statefulset component (instead of CloudNativePG), without and with GitOps.
+      # The postgres-statefulset component (instead of CloudNativePG), without and with GitOps,
+      # and with the components of APPUiO Cloud and a small quota on top.
       - name: PostgreSQL StatefulSet variants
         shell: bash # with pipefail: a failed build fails the step
         run: |
-          for variant in postgres-statefulset postgres-statefulset-gitops; do
+          for variant in postgres-statefulset postgres-statefulset-gitops appuio-small-quota; do
             echo "== $variant"
             "$RUNNER_TEMP/kubectl" kustomize "ci/variants/$variant" |
               docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
@@ -462,15 +463,9 @@ jobs:
         run: |
           docker compose -p zero7-prod exec -T api /nodejs/bin/node dist/scripts/populate.js
           password="$(grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | cut -d= -f2-)"
-          # The API sees the channel settings of populate after about 30 s; the import waits.
-          for _ in 1 2 3 4 5 6; do
-            if ZERO7_ADMIN_PASSWORD="$password" "$RUNNER_TEMP/zero7ctl" stock import --sample \
-              --api-url https://api.localhost --connect-to 127.0.0.1:443 --insecure; then
-              exit 0
-            fi
-            sleep 15
-          done
-          exit 1
+          # The API sees the channel settings of populate after about 30 s; the import waits for them.
+          ZERO7_ADMIN_PASSWORD="$password" "$RUNNER_TEMP/zero7ctl" stock import --sample \
+            --api-url https://api.localhost --connect-to 127.0.0.1:443 --insecure
       - name: Browser tests (shop, till, stock app)
         run: |
           umask 077

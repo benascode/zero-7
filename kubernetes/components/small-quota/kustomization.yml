@@ -1,0 +1,37 @@
+# A small namespace quota (e.g. 4 GiB memory requests, 25 GiB storage): one pod per
+# workload, one database instance and small volumes; the autoscalers no longer scale out.
+# zero7ctl capacity <target> estimates the requests to compare with the quota. With a quota
+# below the peak of a release, the extra pods of the rolling updates wait for room: the
+# rollout takes longer and may exceed zero7ctl deploy --timeout.
+# The volume sizes are for new installations: volume claims of StatefulSets cannot be
+# changed and volumes do not shrink. NATS keeps its volume (JetStream may use 8 GB).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target: { kind: Deployment, name: zero7-pos-app } # fixed replicas, no autoscaler
+    patch: |-
+      - { op: replace, path: /spec/replicas, value: 1 }
+  - target: { kind: HorizontalPodAutoscaler }
+    patch: |-
+      - { op: replace, path: /spec/minReplicas, value: 1 }
+      - { op: replace, path: /spec/maxReplicas, value: 1 }
+  # CloudNativePG: one instance (no standby) with a small volume
+  - target: { group: postgresql.cnpg.io, kind: Cluster, name: zero7-db }
+    patch: |-
+      - { op: replace, path: /spec/instances, value: 1 }
+      - { op: replace, path: /spec/storage/size, value: 5Gi }
+  - target: { kind: StatefulSet, name: zero7-db }
+    patch: |-
+      - { op: replace, path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage, value: 5Gi }
+  - target: { kind: StatefulSet, name: zero7-s3 }
+    patch: |-
+      - { op: replace, path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage, value: 2Gi }
+  - target: { kind: PersistentVolumeClaim, name: zero7-db-backup }
+    patch: |-
+      - { op: replace, path: /spec/resources/requests/storage, value: 2Gi }
+  # With one pod, minAvailable 1 would block every node drain of the platform.
+  - target: { kind: PodDisruptionBudget }
+    patch: |-
+      - { op: remove, path: /spec/minAvailable }
+      - { op: add, path: /spec/maxUnavailable, value: 1 }

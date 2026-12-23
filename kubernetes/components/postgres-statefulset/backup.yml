@@ -8,6 +8,7 @@ metadata:
   name: zero7-db-backup
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-db-backup
     app.kubernetes.io/component: database
 spec:
@@ -22,6 +23,7 @@ metadata:
   name: zero7-db-backup
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-db-backup
     app.kubernetes.io/component: database
 spec:
@@ -32,6 +34,10 @@ spec:
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
+    # Copied onto the Jobs the CronJob (or a manual kubectl create job --from) creates.
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: zero7
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 3600
@@ -135,6 +141,7 @@ metadata:
   name: zero7-db-restore
   namespace: zero7
   labels:
+    app.kubernetes.io/part-of: zero7
     app.kubernetes.io/name: zero7-db-restore
     app.kubernetes.io/component: database
 spec:
@@ -142,6 +149,10 @@ spec:
   schedule: '0 0 31 2 *'
   concurrencyPolicy: Forbid
   jobTemplate:
+    # Copied onto the Jobs the CronJob (or a manual kubectl create job --from) creates.
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: zero7
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: 3600

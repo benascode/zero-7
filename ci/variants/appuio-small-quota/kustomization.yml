@@ -1,0 +1,11 @@
+# CI only: APPUiO Cloud with a small quota (kubernetes/README.md): OpenShift with the
+# postgres-statefulset component, then the appuio and small-quota components.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../postgres-statefulset
+
+components:
+  - ../../../kubernetes/components/appuio
+  - ../../../kubernetes/components/small-quota

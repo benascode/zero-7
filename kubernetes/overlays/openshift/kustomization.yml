@@ -18,6 +18,10 @@ components:
   - ../../components/openshift
 
 # Templates: secrets.env.example -> secrets.env, s3.env.example -> s3.env (gitignored)
+# Generated secrets carry the application label like everything else.
+generatorOptions:
+  labels:
+    app.kubernetes.io/part-of: zero7
 secretGenerator:
   - name: zero7-api-secrets
     namespace: zero7

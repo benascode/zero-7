@@ -2,6 +2,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-s3
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   podSelector:

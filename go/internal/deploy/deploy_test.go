@@ -84,19 +84,20 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestRenderWrapsOverlayAndLeavesRepoUntouched(t *testing.T) {
+	const rendered = "kind: Service\nmetadata: {name: a, labels: {app.kubernetes.io/part-of: zero7}}\n"
 	k8s := t.TempDir()
 	writeFile(t, filepath.Join(k8s, "overlays", "aws", "kustomization.yml"), "resources: []\n")
 	var seen string
 	run := runnerFunc(func(c Cmd) ([]byte, error) {
 		b, err := os.ReadFile(filepath.Join(c.Args[1], "kustomization.yml"))
 		seen = string(b)
-		return []byte("rendered"), err
+		return []byte(rendered), err
 	})
 	out, err := Render(context.Background(), run, k8s, AWS, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != "rendered" {
+	if string(out) != rendered {
 		t.Fatalf("out = %q", out)
 	}
 	for _, want := range []string{"../overlays/aws", "newName: " + DefaultRegistry + "/zero7-api", `newTag: "abc"`} {
@@ -611,5 +612,21 @@ func TestAnnotateConfig(t *testing.T) {
 	}
 	if bytes.Equal(a, b) || !bytes.Equal(a, render("https://a.example")) {
 		t.Error("digest does not follow the ConfigMap data")
+	}
+}
+
+func TestCheckPartOf(t *testing.T) {
+	ok := "kind: Service\nmetadata:\n  name: a\n  labels: {app.kubernetes.io/part-of: zero7}\n---\n" +
+		"kind: CronJob\nmetadata:\n  name: b\n  labels:\n    app.kubernetes.io/part-of: zero7\n"
+	ok += "---\nkind: Namespace\nmetadata: {name: zero7}\n" + // managed by the platform on APPUiO
+		"---\nkind: ConfigMap\nmetadata: {name: amazon-vpc-cni, namespace: kube-system}\n" // platform object
+	if err := CheckPartOf([]byte(ok)); err != nil {
+		t.Errorf("ok manifests: %v", err)
+	}
+	bad := ok + "---\nkind: StatefulSet\nmetadata: {name: zero7-s3, namespace: zero7}\n---\n" +
+		"kind: Route\nmetadata: {name: r, labels: {app.kubernetes.io/part-of: other}}\n"
+	err := CheckPartOf([]byte(bad))
+	if err == nil || !strings.Contains(err.Error(), "StatefulSet/zero7-s3") || !strings.Contains(err.Error(), "Route/r") {
+		t.Errorf("want both objects named, got %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -102,6 +103,7 @@ func TestReadReportsAllErrors(t *testing.T) {
 // fakeStack answers the Admin API operations and the opening-stock endpoint of the import.
 type fakeStack struct {
 	mu        sync.Mutex
+	noZone    int                   // the next looks at the catalogue see no tax zone (channel cache after populate)
 	variants  map[string]variantRef // by gtin
 	booked    map[string]bool       // variant ids with stock bookings
 	captures  []map[string]any
@@ -191,7 +193,7 @@ func (f *fakeStack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				map[string]any{"id": "f-brand", "code": "brand", "values": vals("wheat")},
 				map[string]any{"id": "f-season", "code": "season", "values": []any{}},
 			}},
-			"activeChannel": map[string]any{"defaultTaxZone": map[string]any{"id": "z-1"}},
+			"activeChannel": map[string]any{"defaultTaxZone": f.zone()},
 			"taxRates": map[string]any{"items": []any{
 				map[string]any{"value": 8.1, "enabled": true, "category": map[string]any{"id": "tc-1"}, "zone": map[string]any{"id": "z-1"}},
 				map[string]any{"value": 2.6, "enabled": true, "category": map[string]any{"id": "tc-2"}, "zone": map[string]any{"id": "z-1"}},
@@ -511,5 +513,33 @@ func TestClientPacesRequests(t *testing.T) {
 	c.Interval = time.Hour
 	if err := c.GQL(ctx, "{ x }", nil, nil); err == nil {
 		t.Error("want error from a cancelled context while waiting")
+	}
+}
+
+func (f *fakeStack) zone() any {
+	if f.noZone > 0 {
+		f.noZone--
+		return nil
+	}
+	return map[string]any{"id": "z-1"}
+}
+
+func TestImportWaitsForTheTaxZone(t *testing.T) {
+	tries, pause := taxZoneTries, taxZonePause
+	t.Cleanup(func() { taxZoneTries, taxZonePause = tries, pause })
+	taxZoneTries, taxZonePause = 3, time.Millisecond
+	rows, err := Read(strings.NewReader("gtin,product,category,brand,age_group,season,size,price_chf,vat,shop,storeroom,unit_cost_chf\n" +
+		"2900000000032,Wimmelbuch,toys,Coppenrath Spiegelburg,,,,19.90,2.6,2,0,\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFake()
+	f.noZone = 2
+	if _, err := Import(context.Background(), testClient(t, f), rows, ImportOptions{Reference: "o", DryRun: true}); err != nil {
+		t.Fatalf("zone seen on the third look: %v", err)
+	}
+	f.noZone = 3
+	if _, err := Import(context.Background(), testClient(t, f), rows, ImportOptions{Reference: "o", DryRun: true}); !errors.Is(err, errNoTaxZone) {
+		t.Fatalf("want errNoTaxZone after all looks, got %v", err)
 	}
 }

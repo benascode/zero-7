@@ -5,6 +5,8 @@ apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
   name: zero7-nats-selfsigned
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   selfSigned: {}
@@ -13,6 +15,8 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: zero7-nats-ca
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   isCA: true
@@ -32,6 +36,8 @@ apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
   name: zero7-nats-ca
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   ca:
@@ -41,6 +47,8 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: zero7-nats
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   secretName: zero7-nats-tls

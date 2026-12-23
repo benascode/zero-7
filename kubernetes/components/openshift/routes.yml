@@ -4,10 +4,17 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-shop
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
   annotations:
+    # HTTP requests per client address in 10 s (the router's http_req_rate(10s)); above it
+    # the router closes the connection without a response. A page load fetches its assets
+    # and prefetches the linked pages (Next.js), and a store's Wi-Fi or a mobile network
+    # shares one address: 100 dropped ordinary visits. 300 still stops floods; for sign-in
+    # attempts (one GraphQL path) a WAF in front is the place for a tighter limit (ADR-0005).
     haproxy.router.openshift.io/rate-limit-connections: 'true'
-    haproxy.router.openshift.io/rate-limit-connections.rate-http: '100'
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: '300'
 spec:
   host: www.example.ch
   to: { kind: Service, name: zero7-shop }
@@ -18,10 +25,12 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-api
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
   annotations:
     haproxy.router.openshift.io/rate-limit-connections: 'true'
-    haproxy.router.openshift.io/rate-limit-connections.rate-http: '100'
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: '300'
 spec:
   host: api.example.ch
   to: { kind: Service, name: zero7-api }
@@ -33,7 +42,12 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-pos-app-admin-api
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
+  annotations: # the same API as zero7-api: the same limit
+    haproxy.router.openshift.io/rate-limit-connections: 'true'
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: '300'
 spec:
   host: kasse.example.ch
   path: /admin-api
@@ -45,6 +59,8 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-pos-app
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   host: kasse.example.ch
@@ -57,6 +73,8 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-inventory-api
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   host: api.example.ch
@@ -69,6 +87,8 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-inventory-pos
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   host: kasse.example.ch
@@ -82,6 +102,8 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-pos-service-api
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   host: api.example.ch
@@ -94,6 +116,8 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: zero7-pos-service-pos
+  labels:
+    app.kubernetes.io/part-of: zero7
   namespace: zero7
 spec:
   host: kasse.example.ch

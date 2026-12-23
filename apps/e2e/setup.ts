@@ -1,9 +1,10 @@
 import { chromium, type FullConfig } from '@playwright/test';
-import { API } from './playwright.config.js';
+import { API, LOCAL } from './playwright.config.js';
 
 /**
  * Test data on top of the base data (populate) and the sample stock (zero7ctl stock import
- * --sample): the first products are released to the shop channel (ADR-0007). Idempotent.
+ * --sample): six of its products are released to the shop channel (ADR-0007), found by code
+ * so that a test installation's own drafts stay unpublished. Idempotent.
  * Runs inside the browser on the API origin: same host rules and cookie session as the tests.
  */
 export default async function setup(config: FullConfig) {
@@ -11,7 +12,7 @@ export default async function setup(config: FullConfig) {
   if (!password) throw new Error('set ADMIN_PW to the superadmin password of the stack');
   const browser = await chromium.launch(config.projects[0]?.use.launchOptions);
   try {
-    const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
+    const page = await (await browser.newContext({ ignoreHTTPSErrors: LOCAL })).newPage();
     // An empty document on the API origin (served by the test, never by the API): the API's
     // own pages forbid scripts to connect anywhere.
     await page.route(`${API}/e2e-setup`, (route) =>
@@ -22,6 +23,7 @@ export default async function setup(config: FullConfig) {
       const gql = async <T>(query: string, variables: Record<string, unknown> = {}): Promise<T> => {
         const response = await fetch('/admin-api', {
           method: 'POST',
+          redirect: 'error', // the password goes to the confirmed origin only
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query, variables }),
@@ -39,19 +41,32 @@ export default async function setup(config: FullConfig) {
       }>('{ channels { items { id code token } } }');
       const shop = channels.items.find((c) => c.code === 'shop');
       if (!shop) throw new Error('no shop channel (run populate first)');
-      const { products } = await gql<{ products: { items: Array<{ id: string }> } }>(
-        '{ products(options: { take: 6, sort: { id: ASC } }) { items { id } } }',
+      // One code per product of the sample stock (Wollfleece-Overall, Merino-Body, ...).
+      const codes = [
+        '2900000000018',
+        '2900000000049',
+        '2900000000070',
+        '2900000000117',
+        '2900000000148',
+        '2900000000179',
+      ];
+      const { productVariants } = await gql<{
+        productVariants: { items: Array<{ productId: string }> };
+      }>(
+        'query($s: [String!]) { productVariants(options: { filter: { sku: { in: $s } } }) { items { productId } } }',
+        { s: codes },
       );
-      if (products.items.length === 0)
-        throw new Error('no products (run zero7ctl stock import --sample)');
+      if (productVariants.items.length !== codes.length)
+        throw new Error('sample products missing (run zero7ctl stock import --sample)');
       await gql(
         'mutation($c: ID!, $i: [ID!]!) { assignProductsToChannel(input: { channelId: $c, productIds: $i }) { id } }',
-        { c: shop.id, i: products.items.map((p) => p.id) },
+        { c: shop.id, i: productVariants.items.map((v) => v.productId) },
       );
       // The search index updates in a job: wait until the shop finds what the tests buy.
       for (let attempt = 0; ; attempt++) {
         const response = await fetch('/shop-api', {
           method: 'POST',
+          redirect: 'error',
           headers: { 'Content-Type': 'application/json', 'vendure-token': shop.token },
           body: JSON.stringify({
             query: '{ search(input: { term: "Overall", take: 1, inStock: true }) { totalItems } }',

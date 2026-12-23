@@ -15,7 +15,9 @@ kubernetes/
 │   ├── seaweedfs            # S3 object storage in the cluster (on-prem, Azure, OpenShift)
 │   ├── s3-keys(-from-store) # S3 with access keys instead of an IAM role
 │   ├── db-ca-from-store     # CA certificate of managed databases
-│   └── openshift            # Routes and SCC-friendly security contexts
+│   ├── openshift            # Routes and SCC-friendly security contexts
+│   ├── appuio               # APPUiO Cloud on top of openshift (namespace labels, fair-use CPU requests)
+│   └── small-quota          # small namespace quotas: one pod per workload, small volumes
 └── overlays/{aws,azure,gcp,onprem,openshift}
 ```
 
@@ -104,6 +106,26 @@ needed there. The Envoy proxies run in `envoy-gateway-system`; the NetworkPolicy
 admits only the proxies of the Gateway `zero7`. Rate limiting per client address needs the real client
 address: Envoy Gateway's load balancer Service keeps it (`externalTrafficPolicy: Local`).
 
+### Managed OpenShift with a quota (APPUiO Cloud)
+
+A project on a managed platform has a quota per namespace or organisation. `zero7ctl capacity <target>`
+estimates the requests of the rendered target: at the autoscalers' minimum, and the peak of a release
+with every workload at its maximum plus the larger of its two phases (the jobs, then the extra pods
+of the rolling updates) and a scheduled backup. With a quota below that, the platform refuses new
+pods: the autoscalers cannot scale out and rollouts wait for room.
+
+- `components/small-quota`: one pod per workload (autoscalers fixed at one, PodDisruptionBudgets that
+  still allow a node drain), one database instance and small volumes (for new installations:
+  volume claims of StatefulSets cannot be changed later). With `postgres-statefulset` about 2.7 GiB
+  memory requests in operation, about 4.5 GiB at the peak of a release, and 19 GiB storage. With a
+  4 GiB quota, a release rolls the apps out one after the other as room frees up: give
+  `zero7ctl deploy` a longer `--timeout`.
+- `components/appuio` (APPUiO Cloud, after `components/openshift`): the namespace without own labels
+  (the platform refuses them and sets pod security itself) and CPU requests at the fair-use ratio of
+  about 5 GiB memory per core; requests above it are billed.
+- Without cluster rights, CloudNativePG from OperatorHub is not available: use
+  `postgres-statefulset` (above).
+
 ## Roll out
 
 1. Replace the placeholders in the overlay (domains, values from `tofu output`). Mail: set `SMTP_HOST`,
@@ -118,7 +140,8 @@ address: Envoy Gateway's load balancer Service keeps it (`externalTrafficPolicy:
 2. On-prem and OpenShift: copy each `*.env.example` in the overlay to `*.env` (never commit them).
    Clouds with an SMTP password in the vault (tofu `smtp_password`): enable the component
    `external-secrets-smtp` in the overlay (without the vault entry it would stay unready).
-3. Check: `zero7ctl render <target> --tag <git-sha>`
+3. Check: `zero7ctl render <target> --tag <git-sha>`; against a namespace quota:
+   `zero7ctl capacity <target> --tag <git-sha>`
 4. Roll out with `zero7ctl deploy <target> --tag <git-sha>`. The tool applies the namespace and the
    platform services, runs the database setup job, then the migrations, then the apps, and waits
    for every rollout. With `--dry-run` it only prints the steps.
