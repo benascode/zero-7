@@ -40,7 +40,7 @@ type Capacity struct {
 	Storage   int64     // bytes of all volume claims
 }
 
-// Totals: requests with every workload at its minimum, and an estimate of the peak of a
+// Totals returns the requests with every workload at its minimum, and an estimate of the peak of a
 // release with every workload at its maximum: first the jobs run, then the rolling update
 // adds its extra pods; a scheduled backup may run during either. Pods that are still
 // terminating (preStop, grace period) come on top for a moment: leave some headroom. A quota
