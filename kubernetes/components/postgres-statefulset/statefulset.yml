@@ -1,0 +1,167 @@
+# One PostgreSQL 19 instance for clusters without a database operator (e.g. a managed
+# OpenShift without rights for CloudNativePG). No failover: if the node fails, the shop
+# waits until the pod runs again elsewhere. Clients connect with TLS (verify-full) and
+# SCRAM; the certificate (secret zero7-db-tls) comes from zero7ctl deploy or, for GitOps,
+# from cert-manager (component postgres-statefulset-gitops).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zero7-db
+  namespace: zero7
+  labels:
+    app.kubernetes.io/part-of: zero7
+    app.kubernetes.io/name: zero7-db
+    app.kubernetes.io/component: database
+spec:
+  serviceName: zero7-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zero7-db
+        app.kubernetes.io/component: database
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The postgres user of the image; OpenShift assigns its own UID instead.
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+          args:
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/zero7-db/tls/tls.crt
+            - -c
+            - ssl_key_file=/etc/zero7-db/tls/tls.key
+            - -c
+            - ssl_min_protocol_version=TLSv1.2
+            - -c
+            - hba_file=/etc/zero7-db/hba/pg_hba.conf
+            - -c
+            - password_encryption=scram-sha-256
+            - -c
+            - max_connections=100
+          env:
+            # The administrative login: only the db-setup job uses it (one login per service).
+            - name: POSTGRES_USER
+              value: zero7admin
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-db-admin, key: DB_ADMIN_PASSWORD } }
+            - name: POSTGRES_DB
+              value: postgres
+            # A subdirectory: the volume root may hold lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '2'
+              memory: 1Gi
+          startupProbe:
+            exec:
+              {
+                command:
+                  [
+                    'pg_isready',
+                    '-q',
+                    '-h',
+                    '/var/run/postgresql',
+                    '-U',
+                    'zero7admin',
+                    '-d',
+                    'postgres',
+                  ],
+              }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              {
+                command:
+                  [
+                    'pg_isready',
+                    '-q',
+                    '-h',
+                    '/var/run/postgresql',
+                    '-U',
+                    'zero7admin',
+                    '-d',
+                    'postgres',
+                  ],
+              }
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              {
+                command:
+                  [
+                    'pg_isready',
+                    '-q',
+                    '-h',
+                    '/var/run/postgresql',
+                    '-U',
+                    'zero7admin',
+                    '-d',
+                    'postgres',
+                  ],
+              }
+            periodSeconds: 30
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: tls
+              mountPath: /etc/zero7-db/tls
+              readOnly: true
+            - name: hba
+              mountPath: /etc/zero7-db/hba
+              readOnly: true
+      volumes:
+        - name: run
+          emptyDir: { sizeLimit: 16Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        # PostgreSQL accepts a key owned by root only with mode 0640 or stricter.
+        - name: tls
+          secret:
+            secretName: zero7-db-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        - name: hba
+          configMap:
+            name: zero7-db
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi

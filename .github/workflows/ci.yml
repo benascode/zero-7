@@ -1,0 +1,672 @@
+---
+# Checks on every push to main and every pull request. Nothing here needs cloud or cluster
+# access. Images are pushed to GHCR only from main, after the Trivy scan passed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 26.15.1
+  PNPM_VERSION: 12.30.1
+  # No telemetry to third parties
+  TURBO_TELEMETRY_DISABLED: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
+  VENDURE_DISABLE_TELEMETRY: 'true'
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+  # Tool images, pinned by tag and digest
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  GOLANGCI_IMAGE: golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+  # Same version as zero7ctl (go/internal/deploy/verify.go), which checks the signatures.
+  COSIGN_IMAGE: ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.13.13@sha256:d81dd6c4c57a513130c322e491ee88aa0524ff210e84a0b2f117f36f789bcf5a
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+  # Same version as @playwright/test in apps/e2e (browsers and test runner must match).
+  PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+  NATS_IMAGE: nats:2.15.4-scratch@sha256:0991889c3f87631b510ecdf0cd0a93cc119bd4107c07f992419a1bd9349c6f7f
+  GOVULNCHECK_VERSION: v1.11.0
+  # zero7ctl render runs kubectl kustomize; pinned with its checksum
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  # Service tests against PostgreSQL 19 and NATS JetStream, and all commerce migrations on an
+  # empty database (ADR-0003).
+  integration:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_DB: zero7
+          POSTGRES_USER: zero7
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U zero7" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      ZERO7_IT_DATABASE_URL: postgres://zero7:ci-only@127.0.0.1:5432/zero7
+      ZERO7_IT_NATS_URL: nats://127.0.0.1:4222
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start NATS with JetStream
+        # Service containers cannot take command arguments, so NATS runs as a plain container.
+        run: docker run -d --name nats -p 4222:4222 "$NATS_IMAGE" -js
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - name: Service and messaging tests
+        run: >-
+          pnpm turbo run test
+          --filter=@zero7/messaging --filter=@zero7/inventory
+          --filter=@zero7/notification --filter=@zero7/pos
+      - name: Commerce migrations on an empty database
+        env:
+          APP_ENV: test
+          DB_HOST: 127.0.0.1
+          # Own database: the tests above leave their tables in "zero7"
+          DB_NAME: commerce
+          DB_PASSWORD: ci-only
+          # Throw-away values for this job only, no real secrets
+          COOKIE_SECRET: ci-only-ci-only-ci-only-ci-only-0000
+          SUPERADMIN_USERNAME: superadmin
+          SUPERADMIN_PASSWORD: ci-only-superadmin
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U zero7 commerce
+          pnpm turbo run build --filter=@zero7/api
+          pnpm --filter @zero7/api start:migrate
+
+  go:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: go mod tidy
+        run: go -C go mod tidy -diff
+      - name: go vet
+        run: go -C go vet ./...
+      - name: go test
+        run: go -C go test -race ./...
+      # Release builds carry the stack files (go generate, build tag bundle; cli-release.yml).
+      - name: go test and build (release targets)
+        run: |
+          go -C go generate ./internal/bundle
+          go -C go vet -tags bundle ./...
+          go -C go test -tags bundle ./internal/bundle ./internal/cli
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go -C go build -tags bundle -trimpath -o /dev/null ./cmd/zero7ctl
+          done
+      - name: golangci-lint (linux and windows)
+        run: |
+          for goos in linux windows; do
+            docker run --rm -e GOOS="$goos" -v "$PWD/go:/src" -w /src "$GOLANGCI_IMAGE" golangci-lint run ./...
+          done
+      - name: govulncheck
+        run: go -C go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  # All overlays rendered by zero7ctl and checked against the Kubernetes and CRD schemas
+  # (OpenShift Route schema in ci/schemas), plus OpenTofu format and validation.
+  manifests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install kubectl
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kubectl"
+      - name: Build zero7ctl
+        run: go -C go build -o "$RUNNER_TEMP/zero7ctl" ./cmd/zero7ctl
+      - name: Settings files from the templates
+        run: |
+          for example in kubernetes/overlays/*/*.env.example; do
+            cp "$example" "${example%.example}"
+          done
+      - name: Render and validate
+        run: |
+          for target in aws azure gcp openshift; do
+            echo "== $target"
+            "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" > "$RUNNER_TEMP/$target.yml"
+            docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+              -strict -summary -kubernetes-version 1.37.4 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              - < "$RUNNER_TEMP/$target.yml"
+          done
+      # The postgres-statefulset component (instead of CloudNativePG), without and with GitOps,
+      # and with the components of APPUiO Cloud and a small quota on top.
+      - name: PostgreSQL StatefulSet variants
+        shell: bash # with pipefail: a failed build fails the step
+        run: |
+          for variant in postgres-statefulset postgres-statefulset-gitops appuio-small-quota; do
+            echo "== $variant"
+            "$RUNNER_TEMP/kubectl" kustomize "ci/variants/$variant" |
+              docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+                -strict -summary -kubernetes-version 1.37.4 \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          done
+      # The documented switch (kubernetes/README.md) of OpenShift to the component.
+      - name: OpenShift with the PostgreSQL StatefulSet
+        shell: bash # with pipefail: a failed render fails the step
+        run: |
+          variant="$RUNNER_TEMP/variant"
+          mkdir -p "$variant"
+          cp -r kubernetes "$variant/"
+          target=openshift
+          sed -i \
+            -e '\#^  - ../../components/cloudnative-pg$#d' \
+            -e 's#^  \# - ../../components/postgres-statefulset$#  - ../../components/postgres-statefulset#' \
+            -e 's#^  \# - name: zero7-db-admin$#  - name: zero7-db-admin#' \
+            -e 's#^  \#   \(namespace\|envs\|options\):#    \1:#' \
+            "$variant/kubernetes/overlays/$target/kustomization.yml"
+          "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" --root "$variant" |
+            tee "$RUNNER_TEMP/variant-$target.yml" |
+            docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+              -strict -summary -kubernetes-version 1.37.4 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          # "<kind> <name>" per document: the switch must yield the secret and the StatefulSet.
+          awk '/^---$/ { print k, n; k = n = ""; m = 0; next }
+            /^kind: / { k = $2 } /^metadata:/ { m = 1; ind = ""; next }
+            m && ind == "" { match($0, /^ +/); ind = substr($0, 1, RLENGTH) }
+            m && index($0, ind "name: ") == 1 { n = $2; m = 0 } /^[a-z]/ { m = 0 }
+            END { print k, n }' "$RUNNER_TEMP/variant-$target.yml" > "$RUNNER_TEMP/objects-$target.txt"
+          for want in '^Secret zero7-db-admin$' '^StatefulSet zero7-db$' '^CronJob zero7-db-backup$'; do
+            if ! grep -q "$want" "$RUNNER_TEMP/objects-$target.txt"; then
+              echo "::error::$target lacks $want"
+              exit 1
+            fi
+          done
+          if grep -q '^Cluster ' "$RUNNER_TEMP/objects-$target.txt"; then
+            echo "::error::$target still renders the CloudNativePG cluster"
+            exit 1
+          fi
+      # GitOps releases (release.yml) of the cloud targets; OpenShift needs
+      # External Secrets for GitOps and is refused with its local settings files.
+      - name: GitOps releases
+        shell: bash # with pipefail: a failed render fails the step
+        run: |
+          for target in aws azure gcp; do
+            echo "== $target"
+            "$RUNNER_TEMP/zero7ctl" gitops "$target" --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
+              --out "$RUNNER_TEMP/gitops-$target"
+            # Through the generated entry points, as Argo CD (root) and Flux (phases) read them.
+            { "$RUNNER_TEMP/kubectl" kustomize "$RUNNER_TEMP/gitops-$target"
+              echo ---
+              cat "$RUNNER_TEMP/gitops-$target/flux/kustomizations.yml"; } |
+              docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+                -strict -summary -kubernetes-version 1.37.4 \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          done
+          if "$RUNNER_TEMP/zero7ctl" gitops openshift --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
+            --out "$RUNNER_TEMP/gitops-openshift" 2> "$RUNNER_TEMP/gitops-openshift.err"; then
+            echo "::error::GitOps release with Secrets was not refused"
+            exit 1
+          fi
+          # Refused for the right reason: the Secrets of the local settings files.
+          grep -q "must not hold secrets" "$RUNNER_TEMP/gitops-openshift.err"
+      - name: tofu fmt and validate
+        run: |
+          docker run --rm -v "$PWD/tofu:/tofu" -w /tofu "$TOFU_IMAGE" fmt -check -recursive
+          for stack in aws azure gcp; do
+            echo "== $stack"
+            docker run --rm -v "$PWD/tofu/$stack:/stack" -w /stack --entrypoint sh "$TOFU_IMAGE" -c \
+              'tofu init -backend=false -input=false -lockfile=readonly >/dev/null && tofu validate'
+          done
+
+  security:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history for the secret scan
+          fetch-depth: 0
+      - name: gitleaks (history)
+        run: docker run --rm -v "$PWD:/repo" -w /repo "$GITLEAKS_IMAGE" git --redact --no-banner .
+      # LOW findings are hardening hints that do not fit on purpose (no CPU limits to avoid
+      # throttling, health checks come from Compose and the Kubernetes probes).
+      - name: trivy config (Dockerfiles, manifests, OpenTofu)
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$TRIVY_IMAGE"
+          config --ignorefile ci/trivyignore.yml --exit-code 1 .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - name: pnpm audit
+        run: pnpm audit
+
+  # Every image is built and scanned for amd64 and arm64, each on a native runner. All findings
+  # with a fix must be fixed (--ignore-unfixed). Read-only: publishing happens in the publish
+  # job, after every check passed. The cache scope of amd64 is the app name (e2e reads it).
+  images:
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { app: api, dockerfile: dockerfiles/api.Dockerfile, service: '' }
+          - { app: shop, dockerfile: dockerfiles/shop.Dockerfile, service: '' }
+          - { app: pos-app, dockerfile: dockerfiles/pos-app.Dockerfile, service: '' }
+          - { app: inventory, dockerfile: dockerfiles/service.Dockerfile, service: inventory }
+          - { app: notification, dockerfile: dockerfiles/service.Dockerfile, service: notification }
+          - { app: pos, dockerfile: dockerfiles/service.Dockerfile, service: pos }
+        platform:
+          - { arch: amd64, runner: ubuntu-26.04, scope: '' }
+          - { arch: arm64, runner: ubuntu-26.04-arm, scope: '-arm64' }
+    env:
+      APP: ${{ matrix.image.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.image.dockerfile }}
+          platforms: linux/${{ matrix.platform.arch }}
+          # UPDATES: fresh Alpine packages in every run (pos-app), same layer for all jobs of a run.
+          build-args: |
+            ${{ matrix.image.service && format('SERVICE={0}', matrix.image.service) || '' }}
+            UPDATES=${{ github.run_id }}
+          tags: local/zero7-${{ matrix.image.app }}:ci
+          load: true
+          cache-from: type=gha,scope=${{ matrix.image.app }}${{ matrix.platform.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.app }}${{ matrix.platform.scope }},ignore-error=true
+      - name: Trivy image scan
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          -v "$PWD/ci/trivyignore-images.yml:/trivyignore.yml:ro" "$TRIVY_IMAGE"
+          image --ignore-unfixed --ignorefile /trivyignore.yml --exit-code 1 --no-progress
+          "local/zero7-$APP:ci"
+      - name: Image size
+        run: docker image ls "local/zero7-$APP:ci" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+  # The whole stack on Docker Compose as in production (zero7ctl deploy compose), then a ZAP
+  # baseline scan of shop, till and admin dashboard. Images come from the cache of the images job.
+  e2e:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    needs: [images]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install the browser test dependencies
+        run: pnpm install --frozen-lockfile --filter @zero7/e2e
+      - name: Build api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/api.Dockerfile
+          tags: local/zero7-api:ci
+          load: true
+          cache-from: type=gha,scope=api
+      - name: Build shop
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/shop.Dockerfile
+          tags: local/zero7-shop:ci
+          load: true
+          cache-from: type=gha,scope=shop
+      - name: Build pos-app
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/pos-app.Dockerfile
+          build-args: UPDATES=${{ github.run_id }}
+          tags: local/zero7-pos-app:ci
+          load: true
+          cache-from: type=gha,scope=pos-app
+      - name: Build inventory
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/service.Dockerfile
+          build-args: SERVICE=inventory
+          tags: local/zero7-inventory:ci
+          load: true
+          cache-from: type=gha,scope=inventory
+      - name: Build notification
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/service.Dockerfile
+          build-args: SERVICE=notification
+          tags: local/zero7-notification:ci
+          load: true
+          cache-from: type=gha,scope=notification
+      - name: Build pos
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dockerfiles/service.Dockerfile
+          build-args: SERVICE=pos
+          tags: local/zero7-pos:ci
+          load: true
+          cache-from: type=gha,scope=pos
+      - name: Build zero7ctl
+        run: go -C go build -o "$RUNNER_TEMP/zero7ctl" ./cmd/zero7ctl
+      - name: Compose settings with throw-away secrets
+        run: |
+          umask 077
+          env_file="$RUNNER_TEMP/compose.env"
+          printf '%s\n' SHOP_HOST=www.localhost API_HOST=api.localhost POS_HOST=kasse.localhost \
+            ACME_EMAIL=admin@example.com EMAIL_DISABLED=true PAYMENT_DEMO=true \
+            'STORE_LEGAL_NAME=Example Store' STORE_EMAIL=shop@example.com \
+            'STORE_ADDRESS=Beispielweg 1, 8000 Zürich' 'STORE_UID=CHE-123.456.789 MWST' > "$env_file"
+          for key in POSTGRES_ADMIN_PASSWORD DB_PASSWORD COOKIE_SECRET SUPERADMIN_PASSWORD \
+            S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY INVENTORY_DB_PASSWORD NOTIFICATION_DB_PASSWORD POS_DB_PASSWORD \
+            NATS_COMMERCE_PASSWORD NATS_INVENTORY_PASSWORD NATS_NOTIFICATION_PASSWORD NATS_POS_PASSWORD; do
+            value="$("$RUNNER_TEMP/zero7ctl" secret)"
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$env_file"
+          done
+      - name: Deploy on Docker Compose
+        run: >-
+          "$RUNNER_TEMP/zero7ctl" deploy compose --registry local --tag ci --pull missing
+          --env-file "$RUNNER_TEMP/compose.env" --timeout 10m
+      - name: Test data (base data, sample stock)
+        run: |
+          docker compose -p zero7-prod exec -T api /nodejs/bin/node dist/scripts/populate.js
+          password="$(grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | cut -d= -f2-)"
+          # The API sees the channel settings of populate after about 30 s; the import waits for them.
+          ZERO7_ADMIN_PASSWORD="$password" "$RUNNER_TEMP/zero7ctl" stock import --sample \
+            --api-url https://api.localhost --connect-to 127.0.0.1:443 --insecure
+      - name: Browser tests (shop, till, stock app)
+        run: |
+          umask 077
+          grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | sed 's/^SUPERADMIN_PASSWORD=/ADMIN_PW=/' > "$RUNNER_TEMP/e2e.env"
+          docker run --rm --ipc=host --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
+            --env-file "$RUNNER_TEMP/e2e.env" -v "$PWD:/w" -w /w/apps/e2e "$PLAYWRIGHT_IMAGE" \
+            ./node_modules/.bin/playwright test
+      - name: ZAP baseline
+        run: |
+          # ZAP writes its generated plan (zap.yaml) into /zap/wrk, so it gets a scratch copy of
+          # the rules instead of the checkout; the container user (zap, uid 1000) must write there.
+          wrk="$RUNNER_TEMP/zap"
+          mkdir -p "$wrk"
+          cp ci/zap-rules.tsv ci/zap-rules-dashboard.tsv "$wrk/"
+          chmod 0777 "$wrk"
+          zap() {
+            docker run --rm --network host --add-host "$1:127.0.0.1" -v "$wrk:/zap/wrk" "$ZAP_IMAGE" \
+              zap-baseline.py -t "https://$1$2" -m 2 -c "$3"
+          }
+          zap www.localhost / zap-rules.tsv
+          zap kasse.localhost / zap-rules.tsv
+          zap api.localhost /dashboard/ zap-rules-dashboard.tsv
+      - name: Container state and logs on failure
+        if: failure()
+        run: |
+          docker compose -p zero7-prod ps -a || true
+          docker compose -p zero7-prod logs --tail 100 || true
+
+  # Main only, after all checks: pushes the images built and scanned above. The build is
+  # served from the images job's cache (same Dockerfile, context and layers).
+  # Every image for amd64 and arm64 (e.g. Macs with Apple chips), each built on a native
+  # runner (no emulation) and pushed by digest; publish-index joins them under the commit tag.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, test, integration, go, manifests, security, images, e2e]
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { app: api, dockerfile: dockerfiles/api.Dockerfile, service: '' }
+          - { app: shop, dockerfile: dockerfiles/shop.Dockerfile, service: '' }
+          - { app: pos-app, dockerfile: dockerfiles/pos-app.Dockerfile, service: '' }
+          - { app: inventory, dockerfile: dockerfiles/service.Dockerfile, service: inventory }
+          - { app: notification, dockerfile: dockerfiles/service.Dockerfile, service: notification }
+          - { app: pos, dockerfile: dockerfiles/service.Dockerfile, service: pos }
+        platform:
+          - { arch: amd64, runner: ubuntu-26.04, scope: '' }
+          - { arch: arm64, runner: ubuntu-26.04-arm, scope: '-arm64' }
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/zero7-${{ matrix.image.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # By digest only; the commit tag follows in publish-index and "latest" in the promote
+      # job after all pushed images passed their scan (a rebuild from an evicted cache could
+      # differ from the image the checks saw).
+      - name: Push to GHCR
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.image.dockerfile }}
+          platforms: linux/${{ matrix.platform.arch }}
+          # UPDATES: fresh Alpine packages in every run (pos-app), same layer for all jobs of a run.
+          build-args: |
+            ${{ matrix.image.service && format('SERVICE={0}', matrix.image.service) || '' }}
+            UPDATES=${{ github.run_id }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.image.app }}${{ matrix.platform.scope }}
+      - name: Trivy scan of the pushed image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          ARCH: ${{ matrix.platform.arch }}
+        run: >-
+          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD
+          -v "$PWD/ci/trivyignore-images.yml:/trivyignore.yml:ro" "$TRIVY_IMAGE"
+          image --platform "linux/$ARCH" --ignore-unfixed --ignorefile /trivyignore.yml
+          --exit-code 1 --no-progress "$IMAGE@$DIGEST"
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digest"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest/${{ matrix.platform.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image.app }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digest/${{ matrix.platform.arch }}
+          if-no-files-found: error
+          # Long enough to re-run a failed publish-index job of the run.
+          retention-days: 7
+
+  # One multi-platform index per image under the commit tag, made of the scanned digests.
+  # Only that index is signed, with the project key whose public half is built into zero7ctl
+  # (no transparency log entry, ci/cosign-signing-config.json); zero7ctl deploy checks the
+  # signature and, for a commit SHA tag, the signed commit (annotation).
+  publish-index:
+    needs: publish
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, shop, pos-app, inventory, notification, pos]
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/zero7-${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # By exact name: a pattern for "pos" would also match the artifacts of "pos-app".
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.app }}-amd64
+          path: ${{ runner.temp }}/digest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.app }}-arm64
+          path: ${{ runner.temp }}/digest
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Create the index under the commit tag
+        id: index
+        run: |
+          refs=()
+          for arch in amd64 arm64; do
+            digest="$(cat "$RUNNER_TEMP/digest/$arch")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad $arch digest"; exit 1; }
+            refs+=("$IMAGE@$digest")
+          done
+          # The digest of the index just written, not read back through the (mutable) tag.
+          docker buildx imagetools create --metadata-file "$RUNNER_TEMP/index.json" \
+            --tag "$IMAGE:$GITHUB_SHA" "${refs[@]}"
+          digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/index.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no index digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the index
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: >-
+          docker run --rm --read-only --user "$(id -u):$(id -g)" -e HOME=/tmp
+          -e COSIGN_PRIVATE_KEY -e COSIGN_PASSWORD -e DOCKER_CONFIG=/docker
+          -v "$HOME/.docker:/docker:ro" -v "$PWD/ci/cosign-signing-config.json:/signing-config.json:ro"
+          --tmpfs /tmp "$COSIGN_IMAGE"
+          sign --yes --key env://COSIGN_PRIVATE_KEY --signing-config /signing-config.json
+          -a "commit=$GITHUB_SHA" "$IMAGE@$DIGEST"
+
+  # "latest" moves for all images together, only after every pushed image passed its scan.
+  promote:
+    needs: publish-index
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag latest
+        env:
+          PREFIX: ghcr.io/${{ github.repository }}/zero7
+          SHA: ${{ github.sha }}
+        run: |
+          for app in api shop pos-app inventory notification pos; do
+            docker buildx imagetools create --tag "$PREFIX-$app:latest" "$PREFIX-$app:$SHA"
+          done

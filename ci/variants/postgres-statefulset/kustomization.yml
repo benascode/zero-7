@@ -1,0 +1,14 @@
+# CI only: OpenShift with the postgres-statefulset component instead of CloudNativePG.
+# Secrets through External Secrets, so the GitOps variant can build on it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../kubernetes/base
+
+components:
+  - ../../../kubernetes/components/postgres-statefulset
+  - ../../../kubernetes/components/seaweedfs
+  - ../../../kubernetes/components/s3-keys-from-store
+  - ../../../kubernetes/components/external-secrets
+  - ../../../kubernetes/components/openshift

@@ -1,0 +1,94 @@
+# TLS with Let's Encrypt (HTTP-01/TLS-ALPN-01); hosts come from .env.
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+# Upstreams resolve the compose service name every 5 s, so replicas added by
+# `zero7ctl compose autoscale` get traffic without a reload.
+(common) {
+	encode zstd gzip
+	header -Server
+	# Defaults for responses whose app sets none (static files, robots.txt, error pages);
+	# the apps' own headers win.
+	header {
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?Content-Security-Policy "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		?Cross-Origin-Resource-Policy "same-site"
+		?Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	request_body {
+		max_size 20MB
+	}
+}
+
+{$SHOP_HOST} {
+	import common
+	reverse_proxy {
+		dynamic a shop 3001 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+}
+
+{$API_HOST} {
+	import common
+	reverse_proxy /inventory/* {
+		dynamic a inventory 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+	reverse_proxy /pos/* {
+		dynamic a pos 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+	reverse_proxy {
+		dynamic a api 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+}
+
+# The till reaches the admin API under its own host (same-origin session cookie, no CORS).
+{$POS_HOST} {
+	import common
+	reverse_proxy /admin-api* {
+		dynamic a api 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+	reverse_proxy /inventory/* {
+		dynamic a inventory 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+	reverse_proxy /pos/* {
+		dynamic a pos 3000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+	reverse_proxy {
+		dynamic a pos-app 8080 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+}

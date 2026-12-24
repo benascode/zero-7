@@ -1,0 +1,62 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-cream: #faf6f0;
+  --color-sand: #efe6d8;
+  --color-ink: #2b2622;
+  --color-muted: #6f655c;
+  --color-line: #e3d8c8;
+  --color-accent: #d9694a;
+  --color-good: #4f7d5a;
+  --color-bad: #b3412e;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full font-sans antialiased;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  input,
+  select {
+    user-select: text;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}
+
+/*
+ * Receipts on 80 mm thermal paper (72 mm printable). The printed copy (#receipt-print) is
+ * a direct child of body: printing shows only it, in normal flow, as long as it needs to
+ * be; the paper size comes from the printer (roll), so no @page size.
+ */
+#receipt-print {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body {
+    height: auto;
+    background: #fff;
+  }
+  body > :not(#receipt-print) {
+    display: none !important;
+  }
+  #receipt-print {
+    display: block;
+  }
+  #receipt-print .receipt-paper {
+    width: 72mm;
+    margin: 0 4mm;
+    padding: 0;
+    box-shadow: none;
+    color: #000;
+  }
+}

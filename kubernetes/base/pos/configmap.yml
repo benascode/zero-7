@@ -1,0 +1,31 @@
+# Settings of the pos service. Database host, CA and event bus come from the ConfigMap
+# zero7-api (one place per platform), the secrets from zero7-pos-secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zero7-pos
+  namespace: zero7
+data:
+  APP_ENV: prod
+  NODE_ENV: production
+  DB_NAME: pos
+  DB_USERNAME: pos
+  DB_SSL: 'true'
+  # Staff sessions, permissions and prices come from the commerce admin API (in-cluster).
+  COMMERCE_ADMIN_API_URL: http://zero7-api/admin-api
+  OTEL_SERVICE_NAME: zero7-pos
+  # Highest discount in percent a cashier may give; above it only store management.
+  POS_DISCOUNT_LIMIT_PERCENT: '10'
+  # Address of the till (host of the HTTPRoute zero7-kasse; overlays set it): TWINT returns
+  # there after paying.
+  POS_PUBLIC_URL: https://kasse.example.ch
+  # Stripe Terminal location of the card readers (tml_…); empty: test mode creates one.
+  STRIPE_TERMINAL_LOCATION: ''
+  # Accounts the closing of a session is booked to (CSV export, ADR-0012).
+  BOOKKEEPING_ACCOUNT_CASH: '1000'
+  BOOKKEEPING_ACCOUNT_CARD: '1090'
+  BOOKKEEPING_ACCOUNT_TWINT: '1090'
+  BOOKKEEPING_ACCOUNT_REVENUE: '3200'
+  BOOKKEEPING_ACCOUNT_ROUNDING: '3800'
+  BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE: '3800'
+  BOOKKEEPING_ACCOUNT_REFUNDS_DUE: '2000'

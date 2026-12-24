@@ -1,0 +1,5 @@
+# Added by zero7ctl when all hosts end in .localhost: Caddy listens on the loopback address
+# only, so the stack is reachable from this computer and not from the network.
+services:
+  caddy:
+    ports: !override ['127.0.0.1:80:80', '127.0.0.1:443:443', '127.0.0.1:443:443/udp']

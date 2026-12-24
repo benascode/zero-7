@@ -1,0 +1,25 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zero7-db
+  labels:
+    app.kubernetes.io/part-of: zero7
+  namespace: zero7
+spec:
+  secretName: zero7-db-tls
+  commonName: zero7-db
+  dnsNames:
+    - zero7-db
+    - zero7-db.zero7.svc
+    - zero7-db.zero7.svc.cluster.local
+  duration: 2160h
+  renewBefore: 720h
+  usages: [server auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  # The private CA of the gitops component (issues the NATS certificate as well).
+  issuerRef:
+    name: zero7-nats-ca
+    kind: Issuer

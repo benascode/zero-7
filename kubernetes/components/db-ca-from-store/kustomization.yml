@@ -1,0 +1,31 @@
+# CA certificate of a managed database (Cloud SQL, RDS) from the vault, so TLS runs with
+# full certificate verification.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - externalsecret.yml
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: zero7-api
+    patch: |-
+      - op: add
+        path: /data/DB_SSL_CA_FILE
+        value: /etc/zero7/db-ca/ca.crt
+      - op: replace
+        path: /data/DB_SSL_ROOT_CERT
+        value: /etc/zero7/db-ca/ca.crt
+  - target:
+      kind: (Deployment|Job)
+      name: zero7-(api|worker|migrate|inventory|inventory-migrate|notification|notification-migrate|pos|pos-migrate|db-setup)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: db-ca, mountPath: /etc/zero7/db-ca, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: db-ca
+          secret: { secretName: zero7-db-ca }

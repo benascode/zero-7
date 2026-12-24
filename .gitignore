@@ -1,0 +1,64 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output and caches
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Local environment files (templates stay committed)
+.env
+.env.*
+!.env.example
+
+# Vendure: generated GraphQL types of the dashboard, local uploads and test e-mails
+apps/api/src/gql/
+apps/api/static/assets/
+# Mailbox of the former Vendure e-mail plugin (development): may hold account tokens.
+apps/api/static/email/
+
+# Kubernetes (OpenShift overlay): local secret files
+kubernetes/overlays/*/secrets.env
+kubernetes/overlays/*/s3.env
+kubernetes/overlays/*/inventory.env
+kubernetes/overlays/*/notification.env
+kubernetes/overlays/*/pos.env
+kubernetes/overlays/*/smtp.env
+kubernetes/overlays/*/db-admin.env
+
+# OpenTofu / Terraform (.terraform.lock.hcl stays committed)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+
+# Logs
+*.log
+
+# Docker Compose: settings with secrets, generated TLS material, deploy lock
+docker-compose/.env
+docker-compose/tls/
+docker-compose/.zero7.lock
+docker-compose/caddy-local-root.crt
+
+# Private keys anywhere
+*.key
+*.pem
+*.p12
+
+# Editor / operating system
+.DS_Store
+.idea/
+.vscode/
+
+# Playwright output
+apps/e2e/results/
+apps/e2e/report/
+
+# zero7ctl release builds: stack files copied by go generate (go/internal/bundle)
+go/internal/bundle/files/

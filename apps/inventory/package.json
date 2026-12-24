@@ -1,0 +1,35 @@
+{
+  "name": "@zero7/inventory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Inventory service: goods receipts, transfers, stocktakes, corrections, valuation and reorder list (ADR-0008)",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --watch --env-file-if-exists=.env dist/main.js",
+    "start": "node dist/main.js",
+    "migrate": "node --env-file-if-exists=.env dist/migrate.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nats-io/nats-core": "^3.5.0",
+    "@nestjs/common": "^12.7.4",
+    "@nestjs/core": "^12.7.4",
+    "@nestjs/platform-express": "^12.7.4",
+    "@zero7/contracts": "workspace:*",
+    "@zero7/messaging": "workspace:*",
+    "@zero7/service-kit": "workspace:*",
+    "@zero7/shared": "workspace:*",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

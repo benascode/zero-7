@@ -1,0 +1,4 @@
+# Accepted vulnerability findings in images: only for fixes that cannot be applied to this
+# tree. Every entry needs a reason and an expiry date (expired_at) that forces a re-check.
+# Empty: every known finding is fixed.
+vulnerabilities: []

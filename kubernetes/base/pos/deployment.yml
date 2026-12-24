@@ -1,0 +1,129 @@
+# Pos service (ADR-0008): registers, cash sessions, receipts, append-only cash journal and
+# daily closing. Own database and login; prices come from the commerce admin API.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero7-pos
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-pos
+    app.kubernetes.io/component: pos
+spec:
+  # Replica count is owned by the HorizontalPodAutoscaler (hpa.yml).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-pos
+  template:
+    metadata:
+      labels:
+        zero7.ch/event-bus: client
+        app.kubernetes.io/name: zero7-pos
+        app.kubernetes.io/component: pos
+    spec:
+      serviceAccountName: zero7-pos
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: zero7-pos
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: pos
+          image: zero7-pos
+          # Stay up a moment after the pod is marked terminating: routers and gateways send
+          # requests until they see the endpoint gone (otherwise empty responses on rollouts).
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: zero7-pos
+          env:
+            - name: DB_HOST
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_HOST } }
+            - name: DB_PORT
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: DB_PORT } }
+            - name: DB_SSL_CA_FILE
+              valueFrom:
+                { configMapKeyRef: { name: zero7-api, key: DB_SSL_CA_FILE, optional: true } }
+            - name: NATS_URL
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_URL } }
+            - name: NATS_TLS_CA_FILE
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: NATS_TLS_CA_FILE } }
+            - name: NATS_USER
+              value: pos
+            # Seller on receipts: the operator details of the shop.
+            - name: STORE_LEGAL_NAME
+              valueFrom:
+                { configMapKeyRef: { name: zero7-shop, key: STORE_LEGAL_NAME, optional: true } }
+            - name: STORE_ADDRESS
+              valueFrom:
+                { configMapKeyRef: { name: zero7-shop, key: STORE_ADDRESS, optional: true } }
+            - name: STORE_UID
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_UID, optional: true } }
+            - name: STORE_PHONE
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_PHONE, optional: true } }
+            - name: STORE_EMAIL
+              valueFrom: { configMapKeyRef: { name: zero7-shop, key: STORE_EMAIL, optional: true } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: DB_PASSWORD } }
+            - name: NATS_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-pos-secrets, key: NATS_PASSWORD } }
+            # Card and TWINT at the till through Stripe (same key as the shop); unset: external terminal.
+            - name: STRIPE_SECRET_KEY
+              valueFrom:
+                { secretKeyRef: { name: zero7-stripe, key: STRIPE_SECRET_KEY, optional: true } }
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: '1'
+              memory: 384Mi
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-ca
+              mountPath: /etc/zero7/nats-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-ca
+          secret:
+            secretName: zero7-nats-tls
+            items: [{ key: ca.crt, path: ca.crt }]

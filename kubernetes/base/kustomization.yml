@@ -1,0 +1,58 @@
+# Cloud-neutral base. Runs unchanged on OpenShift, AKS, GKE and EKS.
+# Platform specifics (DB host, secret source, identity, domains) live in overlays/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: zero7
+    includeSelectors: false
+
+resources:
+  - namespace.yml
+  - serviceaccounts.yml
+  - api/configmap.yml
+  - api/deployment.yml
+  - api/service.yml
+  - api/hpa.yml
+  - api/pdb.yml
+  - api/migrate-job.yml
+  - worker/deployment.yml
+  - worker/hpa.yml
+  - shop/configmap.yml
+  - shop/deployment.yml
+  - shop/service.yml
+  - shop/hpa.yml
+  - shop/pdb.yml
+  - pos-app/deployment.yml
+  - pos-app/service.yml
+  - inventory/configmap.yml
+  - inventory/deployment.yml
+  - inventory/service.yml
+  - inventory/hpa.yml
+  - inventory/pdb.yml
+  - inventory/migrate-job.yml
+  - notification/configmap.yml
+  - notification/deployment.yml
+  - notification/hpa.yml
+  - notification/pdb.yml
+  - notification/migrate-job.yml
+  - pos/configmap.yml
+  - pos/deployment.yml
+  - pos/service.yml
+  - pos/hpa.yml
+  - pos/pdb.yml
+  - pos/migrate-job.yml
+  - db/setup-job.yml
+  - nats/configmap.yml
+  - nats/statefulset.yml
+  - nats/service.yml
+  - gateway.yml
+  - networkpolicies.yml
+
+configMapGenerator:
+  - name: zero7-db-setup
+    namespace: zero7
+    files: [db/setup.sql]
+
+# Images (registry and immutable tag) are set by `zero7ctl render|deploy`, never in overlays.

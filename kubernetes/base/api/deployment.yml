@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero7-api
+  namespace: zero7
+  labels:
+    app.kubernetes.io/name: zero7-api
+    app.kubernetes.io/component: api
+spec:
+  # Replica count is owned by the HorizontalPodAutoscaler (hpa.yml).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zero7-api
+  template:
+    metadata:
+      labels:
+        zero7.ch/event-bus: client
+        app.kubernetes.io/name: zero7-api
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: zero7-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: zero7-api
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: zero7-api
+          # Stay up a moment after the pod is marked terminating: routers and gateways send
+          # requests until they see the endpoint gone (otherwise empty responses on rollouts).
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          args: ['--require', './dist/instrumentation.js', 'dist/index.js']
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: zero7-api
+            - secretRef:
+                name: zero7-api-secrets
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: zero7-api
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: zero7-smtp, key: SMTP_PASSWORD, optional: true } }
+            # Online payment: optional secret zero7-stripe (see kubernetes/README.md).
+            - name: STRIPE_SECRET_KEY
+              valueFrom:
+                { secretKeyRef: { name: zero7-stripe, key: STRIPE_SECRET_KEY, optional: true } }
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom:
+                { secretKeyRef: { name: zero7-stripe, key: STRIPE_WEBHOOK_SECRET, optional: true } }
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '2'
+              memory: 1Gi
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-ca
+              mountPath: /etc/zero7/nats-ca
+              readOnly: true
+            # Cache of resized images (the originals live in object storage)
+            - name: asset-cache
+              mountPath: /app/static/assets
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-ca
+          secret:
+            secretName: zero7-nats-tls
+            items: [{ key: ca.crt, path: ca.crt }]
+        - name: asset-cache
+          emptyDir:
+            sizeLimit: 2Gi

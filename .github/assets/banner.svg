@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">zero-7</title>
+  <desc id="desc">zero-7 commerce platform: online shop and till app in front of the Vendure commerce core and the inventory, point-of-sale and notification services, connected by NATS JetStream, each with its own PostgreSQL database, deployable to AWS, Azure, GCP, OpenShift and Docker Compose</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="16" fill="url(#bg)"/>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">
+    <!-- title -->
+    <text x="140" y="70" fill="#f8fafc" font-size="44" font-weight="700">zero-7</text>
+    <text x="140" y="100" fill="#94a3b8" font-size="14">shop · till · stock</text>
+
+    <!-- front ends -->
+    <g stroke-width="2" fill="#111827">
+      <rect x="40" y="140" width="200" height="44" rx="10" stroke="#38bdf8"/>
+      <rect x="40" y="200" width="200" height="44" rx="10" stroke="#38bdf8"/>
+    </g>
+    <g fill="#bae6fd" font-size="15">
+      <text x="140" y="167">online shop</text>
+      <text x="140" y="227">till &amp; stock app</text>
+    </g>
+    <g stroke="#475569" stroke-width="2">
+      <line x1="240" y1="162" x2="300" y2="162"/>
+      <line x1="240" y1="222" x2="300" y2="190"/>
+    </g>
+
+    <!-- commerce core -->
+    <rect x="300" y="130" width="200" height="80" rx="12" fill="#111827" stroke="#a78bfa" stroke-width="2.5"/>
+    <text x="400" y="164" fill="#ddd6fe" font-size="16">commerce core</text>
+    <text x="400" y="188" fill="#a78bfa" font-size="13">vendure</text>
+
+    <!-- event bus -->
+    <line x1="500" y1="170" x2="1160" y2="170" stroke="#22c55e" stroke-width="3" stroke-dasharray="10 6"/>
+    <text x="830" y="160" fill="#86efac" font-size="13">nats jetstream · outbox / inbox</text>
+
+    <!-- services -->
+    <g stroke-width="2" fill="#111827" stroke="#f59e0b">
+      <rect x="560" y="40" width="160" height="64" rx="10"/>
+      <rect x="750" y="40" width="160" height="64" rx="10"/>
+      <rect x="940" y="40" width="160" height="64" rx="10"/>
+    </g>
+    <g fill="#fde68a" font-size="15">
+      <text x="640" y="70">inventory</text>
+      <text x="830" y="70">pos</text>
+      <text x="1020" y="70">notification</text>
+    </g>
+    <g fill="#fbbf24" font-size="12">
+      <text x="640" y="92">own postgres</text>
+      <text x="830" y="92">own postgres</text>
+      <text x="1020" y="92">own postgres</text>
+    </g>
+    <g stroke="#475569" stroke-width="2">
+      <line x1="640" y1="104" x2="640" y2="170"/>
+      <line x1="830" y1="104" x2="830" y2="170"/>
+      <line x1="1020" y1="104" x2="1020" y2="170"/>
+    </g>
+
+    <!-- targets -->
+    <g fill="#0f172a" stroke="#64748b" stroke-width="1.5">
+      <rect x="608" y="210" width="86" height="34" rx="8"/>
+      <rect x="704" y="210" width="86" height="34" rx="8"/>
+      <rect x="800" y="210" width="86" height="34" rx="8"/>
+      <rect x="896" y="210" width="86" height="34" rx="8"/>
+      <rect x="992" y="210" width="86" height="34" rx="8"/>
+    </g>
+    <g fill="#cbd5e1" font-size="13">
+      <text x="651" y="232">compose</text>
+      <text x="747" y="232">openshift</text>
+      <text x="843" y="232">azure</text>
+      <text x="939" y="232">gcp</text>
+      <text x="1035" y="232">aws</text>
+    </g>
+    <text x="843" y="272" fill="#94a3b8" font-size="13">one set of images · kustomize overlays · opentofu</text>
+  </g>
+</svg>

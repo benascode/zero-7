@@ -1,0 +1,150 @@
+# Entry through the Gateway API with Envoy Gateway (GatewayClass "eg") and cert-manager /
+# Let's Encrypt, the same on every platform except OpenShift (Routes). Host names are set
+# per overlay: the listener hostnames and the hostnames of the routes.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: zero7
+  namespace: zero7
+  annotations:
+    # cert-manager issues one certificate per HTTPS listener (hostname + certificateRefs).
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  gatewayClassName: eg
+  # Proxy settings (access log, load balancer annotations per overlay): EnvoyProxy below.
+  infrastructure:
+    parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: zero7 }
+  listeners:
+    # Plain HTTP only redirects to HTTPS (and answers the ACME HTTP-01 challenge).
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes: { namespaces: { from: Same } }
+    - name: https-shop
+      protocol: HTTPS
+      port: 443
+      hostname: www.example.ch
+      tls:
+        mode: Terminate
+        certificateRefs: [{ kind: Secret, name: zero7-tls-shop }]
+      allowedRoutes: { namespaces: { from: Same } }
+    - name: https-api
+      protocol: HTTPS
+      port: 443
+      hostname: api.example.ch
+      tls:
+        mode: Terminate
+        certificateRefs: [{ kind: Secret, name: zero7-tls-api }]
+      allowedRoutes: { namespaces: { from: Same } }
+    - name: https-kasse
+      protocol: HTTPS
+      port: 443
+      hostname: kasse.example.ch
+      tls:
+        mode: Terminate
+        certificateRefs: [{ kind: Secret, name: zero7-tls-kasse }]
+      allowedRoutes: { namespaces: { from: Same } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero7-https-redirect
+  namespace: zero7
+spec:
+  parentRefs: [{ name: zero7, sectionName: http }]
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect: { scheme: https, statusCode: 301 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero7-shop
+  namespace: zero7
+spec:
+  parentRefs: [{ name: zero7, sectionName: https-shop }]
+  hostnames: [www.example.ch]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: zero7-shop, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero7-api
+  namespace: zero7
+spec:
+  parentRefs: [{ name: zero7, sectionName: https-api }]
+  hostnames: [api.example.ch]
+  # The longest matching prefix wins.
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /inventory } }]
+      backendRefs: [{ name: zero7-inventory, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: /pos } }]
+      backendRefs: [{ name: zero7-pos, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: zero7-api, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero7-kasse
+  namespace: zero7
+spec:
+  parentRefs: [{ name: zero7, sectionName: https-kasse }]
+  hostnames: [kasse.example.ch]
+  # The till reaches the admin API under its own host: the session cookie stays a
+  # same-origin cookie, no CORS.
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /inventory } }]
+      backendRefs: [{ name: zero7-inventory, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: /pos } }]
+      backendRefs: [{ name: zero7-pos, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: /admin-api } }]
+      backendRefs: [{ name: zero7-api, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: zero7-pos-app, port: 80 }]
+---
+# Basic abuse protection per client address (per Envoy pod): 1200 requests a minute, about
+# 20 a second with room for bursts. Finer rules belong in the platform's WAF/firewall.
+# Upload sizes are limited by the API itself (Vendure, 20 MB).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: zero7
+  namespace: zero7
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: zero7 }
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors: [{ sourceCIDR: { type: Distinct, value: 0.0.0.0/0 } }]
+          limit: { requests: 1200, unit: Minute }
+        - clientSelectors: [{ sourceCIDR: { type: Distinct, value: '::/0' } }]
+          limit: { requests: 1200, unit: Minute }
+---
+# The Envoy proxies of this Gateway. The access log leaves out query strings and headers:
+# reset, invitation and verification links and Stripe returns carry tokens there.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: zero7
+  namespace: zero7
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        annotations: {}
+  telemetry:
+    accessLog:
+      settings:
+        - format:
+            type: Text
+            text: |
+              [%START_TIME%] "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(X-ENVOY-ORIGINAL-PATH?:PATH)% %PROTOCOL%" %RESPONSE_CODE% %RESPONSE_FLAGS% %BYTES_RECEIVED% %BYTES_SENT% %DURATION% "%REQ(:AUTHORITY)%" "%UPSTREAM_HOST%"
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }

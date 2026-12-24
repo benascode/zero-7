@@ -1,0 +1,34 @@
+# Accepted Trivy misconfiguration findings. Every entry needs a reason; vulnerability
+# findings in images are never ignored here (CI fails on every fixable one); the rare
+# image exception with an expiry date lives in ci/trivyignore-images.yml.
+misconfigurations:
+  - id: KSV-0013
+    paths: ['kubernetes/base/**']
+    statement: The base names images without a tag; zero7ctl render sets the release tag via kustomize images.
+  - id: KSV-01010
+    paths: ['kubernetes/base/*/configmap.yml']
+    statement: DB_USERNAME and DB_PORT are not secrets; passwords come from Secrets (External Secrets).
+  - id: KSV-0109
+    paths: ['kubernetes/base/nats/configmap.yml']
+    statement: The NATS config only references the password from the environment ($NATS_PASSWORD).
+  - id: KSV-0125
+    paths: ['kubernetes/components/seaweedfs/statefulset.yml']
+    statement: Official SeaweedFS image, pinned by digest.
+  - id: AWS-0040
+    paths: ['tofu/aws/main.tf', 'terraform-aws-modules/eks/aws/main.tf']
+    statement: Public endpoint restricted to api_allowed_cidrs; a private-only endpoint would need a VPN or bastion.
+  - id: AZU-0065
+    paths: ['tofu/azure/main.tf']
+    statement: API server restricted to api_allowed_cidrs (authorized IP ranges); a private cluster would need a VPN or bastion.
+  - id: AWS-0104
+    paths: ['terraform-aws-modules/eks/aws/node_groups.tf']
+    statement: Nodes pull images from public registries (ghcr.io, docker.io); egress goes through the NAT gateway.
+  - id: AWS-0176
+    paths: ['tofu/aws/main.tf']
+    statement: Password auth over TLS like on every platform (ADR-0006, cloud-neutral); IAM auth would tie the app to AWS.
+  - id: AWS-0177
+    paths: ['tofu/aws/main.tf']
+    statement: Deletion protection is on for prod (var.environment); staging must stay destroyable.
+  - id: AZU-0040
+    paths: ['tofu/azure/main.tf']
+    statement: Logs and metrics go to the platform-neutral OTLP endpoint (ADR-0006), not to Azure Monitor.

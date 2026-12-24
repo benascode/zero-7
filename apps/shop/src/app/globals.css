@@ -1,0 +1,40 @@
+@import 'tailwindcss';
+
+/*
+ * Designsystem zero-7: ruhig, warm, produktzentriert.
+ * System fonts (no external fonts: faster, privacy-friendly, CSP-compliant).
+ */
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: ui-rounded, 'SF Pro Rounded', ui-sans-serif, system-ui, sans-serif;
+
+  --color-cream: #faf6f0;
+  --color-sand: #efe6d8;
+  --color-ink: #2b2622;
+  --color-muted: #6f655c;
+  --color-line: #e3d8c8;
+  --color-accent: #d9694a;
+  --color-accent-ink: #ffffff;
+  --color-sage: #8aa38b;
+
+  --radius-card: 1.25rem;
+}
+
+@layer base {
+  html {
+    @apply bg-cream text-ink antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

@@ -1,0 +1,89 @@
+# OpenShift (4.x, OKD): runs every pod under the default SCC restricted-v2.
+# - No fixed UIDs/GIDs: OpenShift assigns one from the namespace range.
+# - Routes (HAProxy router, edge TLS) instead of the Gateway API resources (Envoy Gateway).
+# - The router reaches the pods through the policy-group label of its namespace.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - routes.yml
+
+patches:
+  - target: { kind: Deployment }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: any }
+      spec:
+        template:
+          spec:
+            securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
+  - target: { kind: StatefulSet }
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: { name: any }
+      spec:
+        template:
+          spec:
+            securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
+  - target: { kind: Job }
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: { name: any }
+      spec:
+        template:
+          spec:
+            securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
+  - target: { kind: CronJob }
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: { name: any }
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                securityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }
+  - target: { kind: Gateway, name: zero7 }
+    patch: |-
+      $patch: delete
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      metadata: { name: zero7, namespace: zero7 }
+  - target: { kind: HTTPRoute }
+    patch: |-
+      $patch: delete
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata: { name: any }
+  - target: { kind: EnvoyProxy, name: zero7 }
+    patch: |-
+      $patch: delete
+      apiVersion: gateway.envoyproxy.io/v1alpha1
+      kind: EnvoyProxy
+      metadata: { name: zero7, namespace: zero7 }
+  - target: { kind: NetworkPolicy, name: allow-acme-solver }
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: allow-acme-solver, namespace: zero7 }
+  - target: { kind: BackendTrafficPolicy, name: zero7 }
+    patch: |-
+      $patch: delete
+      apiVersion: gateway.envoyproxy.io/v1alpha1
+      kind: BackendTrafficPolicy
+      metadata: { name: zero7, namespace: zero7 }
+  - target: { kind: NetworkPolicy, name: allow-from-ingress }
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from/0/namespaceSelector/matchLabels
+        value:
+          policy-group.network.openshift.io/ingress: ''
+      - op: replace
+        path: /spec/ingress/0/from/0/podSelector/matchLabels
+        value:
+          ingresscontroller.operator.openshift.io/deployment-ingresscontroller: default

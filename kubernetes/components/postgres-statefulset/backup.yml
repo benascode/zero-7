@@ -1,0 +1,270 @@
+# Nightly logical backup: the roles and one pg_dump (custom format) per database on a volume
+# of its own, kept for 14 days. The volume lives in the same cluster: copy the dumps off
+# the cluster too (snapshot class of the storage, or a job of the platform). Restore:
+# kubernetes/README.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zero7-db-backup
+  namespace: zero7
+  labels:
+    app.kubernetes.io/part-of: zero7
+    app.kubernetes.io/name: zero7-db-backup
+    app.kubernetes.io/component: database
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: zero7-db-backup
+  namespace: zero7
+  labels:
+    app.kubernetes.io/part-of: zero7
+    app.kubernetes.io/name: zero7-db-backup
+    app.kubernetes.io/component: database
+spec:
+  # 03:30 is outside the daylight saving switch (02:00 to 03:00 local time).
+  schedule: '30 3 * * *'
+  timeZone: Europe/Zurich
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    # Copied onto the Jobs the CronJob (or a manual kubectl create job --from) creates.
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: zero7
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: zero7-db-backup
+            app.kubernetes.io/component: database
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+              # A new directory per run, renamed only when every dump succeeded. One dump per
+              # database: each is consistent in itself, the four are not one point in time.
+              command: ['sh', '-ec']
+              args:
+                - |
+                  # Backup and restore never overlap (jobs created by hand are not serialised by
+                  # the CronJobs): the lock is a database with its start time as comment; a lock
+                  # older than 2 hours (both jobs end after 1 hour) is left over and dropped.
+                  sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -d postgres -Atc "$1"; }
+                  stale="$(sql "SELECT count(*) FROM pg_database WHERE datname = 'zero7_db_lock' AND coalesce(shobj_description(oid, 'pg_database')::bigint, extract(epoch FROM now())::bigint) < extract(epoch FROM now())::bigint - 7200")"
+                  if [ "$stale" != 0 ]; then sql "DROP DATABASE IF EXISTS zero7_db_lock" > /dev/null; fi
+                  if ! sql "CREATE DATABASE zero7_db_lock" > /dev/null 2>&1; then
+                    echo "a backup or restore is running (lock zero7_db_lock)"
+                    exit 1
+                  fi
+                  trap 'sql "DROP DATABASE IF EXISTS zero7_db_lock" > /dev/null' EXIT
+                  trap 'exit 1' INT TERM
+                  sql "COMMENT ON DATABASE zero7_db_lock IS '$(date +%s)'" > /dev/null
+                  # Leftovers of failed runs (e.g. a full volume) would block every later run.
+                  find /backup -mindepth 1 -maxdepth 1 -type d -name '.2*' -exec rm -rf {} +
+                  # Retention first (room for the new dump): backup directories older than
+                  # 14 days, never the newest.
+                  ls -1 /backup | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | head -n -1 | while read -r old; do
+                    if [ -n "$(find "/backup/$old" -maxdepth 0 -mtime +13)" ]; then rm -rf "/backup/$old"; fi
+                  done
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  work="/backup/.$stamp"
+                  mkdir -p "$work"
+                  pg_dumpall --no-password --globals-only --no-role-passwords > "$work/globals.sql"
+                  for db in zero7 inventory notification pos; do
+                    pg_dump --no-password --format=custom --dbname="$db" --file="$work/$db.dump"
+                  done
+                  mv "$work" "/backup/$stamp"
+                  echo "backup $stamp done"
+              env:
+                - name: PGUSER
+                  value: zero7admin
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: zero7-db-admin, key: DB_ADMIN_PASSWORD } }
+                - name: PGHOST
+                  value: zero7-db
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /etc/zero7/db-ca/ca.crt
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: '1'
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ['ALL']
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                - name: db-ca
+                  mountPath: /etc/zero7/db-ca
+                  readOnly: true
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: zero7-db-backup
+            - name: db-ca
+              secret: { secretName: zero7-db-tls, items: [{ key: ca.crt, path: ca.crt }] }
+---
+# Restore, started by hand only (never scheduled): the newest backup, or the directory in
+# RESTORE_STAMP. Every archive is checked first, then each database is restored into a new
+# database; only when all four succeeded are they swapped in for the current ones (kept as
+# <db>_before_restore until the next restore). It refuses while a service is connected:
+# scale the apps to 0 first (kubernetes/README.md).
+#   kubectl -n zero7 create job --from=cronjob/zero7-db-restore zero7-db-restore-1
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: zero7-db-restore
+  namespace: zero7
+  labels:
+    app.kubernetes.io/part-of: zero7
+    app.kubernetes.io/name: zero7-db-restore
+    app.kubernetes.io/component: database
+spec:
+  suspend: true
+  schedule: '0 0 31 2 *'
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    # Copied onto the Jobs the CronJob (or a manual kubectl create job --from) creates.
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: zero7
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: zero7-db-restore
+            app.kubernetes.io/component: database
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restore
+              image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+              command: ['sh', '-ec']
+              args:
+                - |
+                  stamp="${RESTORE_STAMP:-latest}"
+                  if [ "$stamp" = latest ]; then
+                    stamp="$(ls -1 /backup | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -n 1)"
+                  fi
+                  if [ -z "$stamp" ] || [ ! -d "/backup/$stamp" ]; then
+                    echo "no backup ${stamp:-found} on the volume"
+                    exit 1
+                  fi
+                  dbs="zero7 inventory notification pos"
+                  for db in $dbs; do
+                    pg_restore --list "/backup/$stamp/$db.dump" > /dev/null
+                  done
+                  # Backup and restore never overlap (jobs created by hand are not serialised by
+                  # the CronJobs): the lock is a database with its start time as comment; a lock
+                  # older than 2 hours (both jobs end after 1 hour) is left over and dropped.
+                  sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -d postgres -Atc "$1"; }
+                  stale="$(sql "SELECT count(*) FROM pg_database WHERE datname = 'zero7_db_lock' AND coalesce(shobj_description(oid, 'pg_database')::bigint, extract(epoch FROM now())::bigint) < extract(epoch FROM now())::bigint - 7200")"
+                  if [ "$stale" != 0 ]; then sql "DROP DATABASE IF EXISTS zero7_db_lock" > /dev/null; fi
+                  if ! sql "CREATE DATABASE zero7_db_lock" > /dev/null 2>&1; then
+                    echo "a backup or restore is running (lock zero7_db_lock)"
+                    exit 1
+                  fi
+                  trap 'sql "DROP DATABASE IF EXISTS zero7_db_lock" > /dev/null' EXIT
+                  trap 'exit 1' INT TERM
+                  sql "COMMENT ON DATABASE zero7_db_lock IS '$(date +%s)'" > /dev/null
+                  busy="$(sql "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('zero7', 'inventory', 'notification', 'pos')")"
+                  if [ "$busy" != 0 ]; then
+                    echo "$busy connections of the services are open: scale the apps to 0 first"
+                    exit 1
+                  fi
+                  # Restore into new databases: nothing of the current state is touched yet,
+                  # and tables of later migrations do not survive the restore.
+                  for db in $dbs; do
+                    sql "DROP DATABASE IF EXISTS ${db}_restore"
+                    sql "CREATE DATABASE ${db}_restore OWNER $db"
+                    # As db-setup leaves the service databases: no access for other logins.
+                    sql "REVOKE ALL ON DATABASE ${db}_restore FROM PUBLIC"
+                    pg_restore --no-password --no-owner --role="$db" --single-transaction \
+                      --exit-on-error --dbname="${db}_restore" "/backup/$stamp/$db.dump"
+                  done
+                  for db in $dbs; do
+                    sql "DROP DATABASE IF EXISTS ${db}_before_restore"
+                  done
+                  # One transaction swaps all four: a service that connected meanwhile makes
+                  # it fail as a whole, and nothing is swapped.
+                  swap=""
+                  for db in $dbs; do
+                    swap="$swap ALTER DATABASE $db RENAME TO ${db}_before_restore;"
+                    swap="$swap ALTER DATABASE ${db}_restore RENAME TO $db;"
+                  done
+                  sql "BEGIN;$swap COMMIT;"
+                  echo "restore $stamp done (previous state: <db>_before_restore)"
+              env:
+                - name: RESTORE_STAMP
+                  value: latest
+                - name: PGUSER
+                  value: zero7admin
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: zero7-db-admin, key: DB_ADMIN_PASSWORD } }
+                - name: PGHOST
+                  value: zero7-db
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /etc/zero7/db-ca/ca.crt
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: '1'
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ['ALL']
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+                - name: db-ca
+                  mountPath: /etc/zero7/db-ca
+                  readOnly: true
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: zero7-db-backup
+                readOnly: true
+            - name: db-ca
+              secret: { secretName: zero7-db-tls, items: [{ key: ca.crt, path: ca.crt }] }

@@ -1,0 +1,9 @@
+# EKS Auto Mode enforces NetworkPolicies only with the network policy controller switched on;
+# without it the default-deny policies of the base would have no effect.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: 'true'

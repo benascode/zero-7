@@ -1,0 +1,42 @@
+# The build context is the repository root (see dockerfiles/).
+# Nothing local, no secrets and no foreign build output in the image.
+.git
+**/node_modules
+.pnpm-store
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+
+# Local environment and secret files
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets.env
+**/s3.env
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars
+**/*.tfvars.json
+**/.terraform
+**/*.key
+**/*.pem
+**/*.p12
+
+# Vendure: local uploads
+apps/api/static/assets
+apps/api/static/email
+
+# Not needed in the images (deployment trees hold local secrets and TLS keys)
+docker-compose
+kubernetes
+tofu
+go
+ci
+lint
+.github
+docs
+**/*.log
+.vscode
+.idea
