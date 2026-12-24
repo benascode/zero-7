@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -45,7 +46,7 @@ func fakeRepo(t *testing.T) string {
 func run(t *testing.T, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := Execute(context.Background(), &out, &errOut, args)
+	code := runArgs(context.Background(), &out, &errOut, args)
 	return out.String(), errOut.String(), code
 }
 
@@ -163,7 +164,7 @@ func TestComposeAutoscaleOnce(t *testing.T) {
 	t.Cleanup(func() { runner = old })
 
 	var out, errb bytes.Buffer
-	if code := Execute(context.Background(), &out, &errb, []string{"--root", root, "compose", "autoscale", "--once", "--max", "api=6"}); code != 0 {
+	if code := runArgs(context.Background(), &out, &errb, []string{"--root", root, "compose", "autoscale", "--once", "--max", "api=6"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 	if len(rec.calls) != 1 || rec.calls[0].Args[0] != "ps" {
@@ -171,7 +172,7 @@ func TestComposeAutoscaleOnce(t *testing.T) {
 	}
 	for _, bad := range [][]string{{"--max", "redis=2"}, {"--max", "api=0"}, {"--target-cpu", "5"}, {"--interval", "1s"}} {
 		args := append([]string{"--root", root, "compose", "autoscale", "--once"}, bad...)
-		if code := Execute(context.Background(), io.Discard, io.Discard, args); code == 0 {
+		if code := runArgs(context.Background(), io.Discard, io.Discard, args); code == 0 {
 			t.Errorf("%v accepted", bad)
 		}
 	}
@@ -179,13 +180,18 @@ func TestComposeAutoscaleOnce(t *testing.T) {
 
 func TestLoadtestFlags(t *testing.T) {
 	var errb bytes.Buffer
-	if code := Execute(context.Background(), io.Discard, &errb, []string{"loadtest", "--shop-url", "https://www.example.ch"}); code == 0 ||
+	if code := runArgs(context.Background(), io.Discard, &errb, []string{"loadtest", "--shop-url", "https://www.example.ch"}); code == 0 ||
 		!strings.Contains(errb.String(), "api-url") {
 		t.Errorf("missing --api-url accepted: %s", errb.String())
 	}
 	errb.Reset()
-	if code := Execute(context.Background(), io.Discard, &errb, []string{"loadtest", "--shop-url", "https://www.example.ch",
+	if code := runArgs(context.Background(), io.Discard, &errb, []string{"loadtest", "--shop-url", "https://www.example.ch",
 		"--api-url", "https://api.example.ch", "--rate", "0"}); code == 0 || !strings.Contains(errb.String(), "--rate") {
 		t.Errorf("rate 0 accepted: %s", errb.String())
 	}
+}
+
+// runArgs runs the CLI with args and no input, and returns the process exit code.
+func runArgs(ctx context.Context, stdout, stderr io.Writer, args []string) int {
+	return execute(ctx, bufio.NewReader(strings.NewReader("")), false, stdout, stderr, args)
 }

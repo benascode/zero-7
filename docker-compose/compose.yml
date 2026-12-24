@@ -123,7 +123,7 @@ services:
       pos-app: { condition: service_started }
 
   postgres:
-    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     restart: unless-stopped
     environment:
       # Bootstrap superuser, only used by db-setup; every app has its own login (setup.sql).
@@ -155,7 +155,7 @@ services:
       retries: 20
 
   s3:
-    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     restart: unless-stopped
     command:
       [
@@ -175,7 +175,7 @@ services:
 
   # Event bus for the services (ADR-0008); JetStream persists streams on disk.
   nats:
-    image: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
+    image: nats:2.15.4-scratch@sha256:0991889c3f87631b510ecdf0cd0a93cc119bd4107c07f992419a1bd9349c6f7f
     restart: unless-stopped
     command: ['--config', '/etc/nats/nats.conf']
     environment:
@@ -201,7 +201,7 @@ services:
   # One database and login per app: commerce (zero7) and each service
   # (kubernetes/base/db/setup.sql); idempotent.
   db-setup:
-    image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     restart: 'no'
     # One psql run per service (setup.sql is idempotent); passwords only via env (never argv).
     entrypoint: ['sh', '-ec']
@@ -302,8 +302,7 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_TERMINAL_LOCATION: ${STRIPE_TERMINAL_LOCATION:-}
       POS_PUBLIC_URL: https://${POS_HOST}
-      # Closed sessions to bexio (ADR-0010); without a token the books are CSV only.
-      BEXIO_TOKEN: ${BEXIO_TOKEN:-}
+      # Accounts of the books export (CSV, ADR-0012).
       BOOKKEEPING_ACCOUNT_CASH: ${BOOKKEEPING_ACCOUNT_CASH:-1000}
       BOOKKEEPING_ACCOUNT_CARD: ${BOOKKEEPING_ACCOUNT_CARD:-1090}
       BOOKKEEPING_ACCOUNT_TWINT: ${BOOKKEEPING_ACCOUNT_TWINT:-1090}
@@ -311,7 +310,6 @@ services:
       BOOKKEEPING_ACCOUNT_ROUNDING: ${BOOKKEEPING_ACCOUNT_ROUNDING:-3800}
       BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE: ${BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE:-3800}
       BOOKKEEPING_ACCOUNT_REFUNDS_DUE: ${BOOKKEEPING_ACCOUNT_REFUNDS_DUE:-2000}
-      BEXIO_TAX_CODES: ${BEXIO_TAX_CODES:-}
       OTEL_SERVICE_NAME: zero7-pos
     depends_on:
       pos-migrate: { condition: service_completed_successfully }

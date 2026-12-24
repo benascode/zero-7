@@ -91,8 +91,6 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['cash is only accepted at the central register', msg('Bargeld nur an der zentralen Kasse')],
   ['register already has an open session', msg('Diese Kasse ist bereits geöffnet')],
   ['session is closed', msg('Die Kasse ist geschlossen')],
-  ['bexio is not configured', msg('bexio ist nicht eingerichtet')],
-  ['entry not found', msg('Buchung nicht gefunden')],
   ['session is already closed', msg('Die Kasse ist bereits geschlossen')],
   ['only the central register has a cash float', msg('Wechselgeld nur an der zentralen Kasse')],
   ['only the central register counts cash', msg('Bargeld wird nur an der zentralen Kasse gezählt')],
@@ -412,9 +410,8 @@ export function isReceiptOf(value: unknown, id: string): value is Receipt {
   );
 }
 
-/** The closings and corrections of a day for the books; bexio: a token is configured. */
+/** The closings and corrections of a day for the books. */
 export interface Bookkeeping {
-  bexio: boolean;
   entries: {
     kind: 'session' | 'correction';
     id: string;
@@ -424,20 +421,15 @@ export interface Bookkeeping {
     amountRappen: number;
     /** A Stripe refund of the session has no answer yet. */
     waiting?: boolean;
-    bexio?: { status: 'pending' | 'sending' | 'booked' | 'failed'; error?: string };
   }[];
 }
 
-export const fetchBookkeeping = (date: string) =>
-  call<Bookkeeping>(`/bookkeeping/entries?date=${encodeURIComponent(date)}`);
-
-/** Download of a day's entries (the browser sends the session cookie). */
-export const bookkeepingCsvUrl = (date: string) =>
-  `${POS_URL}/bookkeeping/csv?date=${encodeURIComponent(date)}`;
-
-/** Sends an entry to bexio (again, after a refusal). */
-export const sendToBexio = (kind: Bookkeeping['entries'][number]['kind'], id: string) =>
-  call<null>(
-    `/bookkeeping/${kind === 'session' ? 'sessions' : 'corrections'}/${encodeURIComponent(id)}/bexio`,
-    { method: 'POST', body: {} },
+/** The closings and corrections from one day to another, both included. */
+export const fetchBookkeeping = (from: string, to: string = from) =>
+  call<Bookkeeping>(
+    `/bookkeeping/entries?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   );
+
+/** Download of the entries from one day to another, both included (the browser sends the session cookie). */
+export const bookkeepingCsvUrl = (from: string, to: string) =>
+  `${POS_URL}/bookkeeping/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;

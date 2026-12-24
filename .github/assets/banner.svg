@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
   <title id="title">zero-7</title>
-  <desc id="desc">zero-7 commerce platform: online shop and till app in front of the Vendure commerce core and the inventory, point-of-sale and notification services, connected by NATS JetStream, each with its own PostgreSQL database, deployable to AWS, Azure, GCP, OpenShift, on-prem Kubernetes and Docker Compose</desc>
+  <desc id="desc">zero-7 commerce platform: online shop and till app in front of the Vendure commerce core and the inventory, point-of-sale and notification services, connected by NATS JetStream, each with its own PostgreSQL database, deployable to AWS, Azure, GCP, OpenShift and Docker Compose</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0f172a"/>
@@ -61,20 +61,18 @@
 
     <!-- targets -->
     <g fill="#0f172a" stroke="#64748b" stroke-width="1.5">
-      <rect x="560" y="210" width="86" height="34" rx="8"/>
-      <rect x="656" y="210" width="86" height="34" rx="8"/>
-      <rect x="752" y="210" width="86" height="34" rx="8"/>
-      <rect x="848" y="210" width="86" height="34" rx="8"/>
-      <rect x="944" y="210" width="86" height="34" rx="8"/>
-      <rect x="1040" y="210" width="86" height="34" rx="8"/>
+      <rect x="608" y="210" width="86" height="34" rx="8"/>
+      <rect x="704" y="210" width="86" height="34" rx="8"/>
+      <rect x="800" y="210" width="86" height="34" rx="8"/>
+      <rect x="896" y="210" width="86" height="34" rx="8"/>
+      <rect x="992" y="210" width="86" height="34" rx="8"/>
     </g>
     <g fill="#cbd5e1" font-size="13">
-      <text x="603" y="232">aws</text>
-      <text x="699" y="232">azure</text>
-      <text x="795" y="232">gcp</text>
-      <text x="891" y="232">openshift</text>
-      <text x="987" y="232">on-prem</text>
-      <text x="1083" y="232">compose</text>
+      <text x="651" y="232">compose</text>
+      <text x="747" y="232">openshift</text>
+      <text x="843" y="232">azure</text>
+      <text x="939" y="232">gcp</text>
+      <text x="1035" y="232">aws</text>
     </g>
     <text x="843" y="272" fill="#94a3b8" font-size="13">one set of images · kustomize overlays · opentofu</text>
   </g>

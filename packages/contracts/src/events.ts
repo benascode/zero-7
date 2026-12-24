@@ -232,8 +232,6 @@ export type EventType = keyof typeof events;
 export type EventData<T extends EventType> = z.output<(typeof events)[T]['data']>;
 export type EventInput<T extends EventType> = z.input<(typeof events)[T]['data']>;
 
-export const eventTypes = Object.keys(events) as EventType[];
-
 /** Lookup without dynamic property access on a plain object. */
 const definitions: ReadonlyMap<string, { version: number; data: z.ZodType }> = new Map(
   Object.entries(events),

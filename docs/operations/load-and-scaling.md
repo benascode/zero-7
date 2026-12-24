@@ -41,14 +41,17 @@ compete with PostgreSQL for the same cores. Plan the host size from a load test
 ### Run the compose autoscaler
 
 ```sh
-sudo install -m 0644 docker-compose/zero7-autoscale.service /etc/systemd/system/
+sudo install -m 0644 /opt/zero-7/docker-compose/zero7-autoscale.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now zero7-autoscale
 journalctl -u zero7-autoscale -f
 ```
 
-The unit expects the repository under `/opt/zero-7`, the binary under
-`/usr/local/bin/zero7ctl` and the deploy user `zero7` in the `docker` group (adjust the
-unit otherwise). Options: `--target-cpu`, `--interval`, `--scale-down-after`,
+The unit expects the stack under `/opt/zero-7` (a repository checkout, or a release set up
+with `zero7ctl --root /opt/zero-7 compose setup`, which also writes the unit there), the
+binary under `/usr/local/bin/zero7ctl` and the deploy user `zero7` in the `docker` group
+(adjust the unit otherwise). On macOS (Docker Desktop) run `zero7ctl compose autoscale` in a
+terminal while it is needed. On Windows there is no lock between the autoscaler and
+`zero7ctl compose up`: stop the autoscaler before an update. Options: `--target-cpu`, `--interval`, `--scale-down-after`,
 `--max api=6,shop=6`, `--once` (one measurement, for cron or a test).
 
 ## Load test

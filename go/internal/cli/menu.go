@@ -20,6 +20,7 @@ var menuItems = []menuItem{
 	{"Start or update the stack", []string{"compose", "up"}},
 	{"Load the demo data", []string{"compose", "seed"}},
 	{"Open shop, till and dashboard", []string{"compose", "open"}},
+	{"Trust the local certificates (localhost)", []string{"compose", "trust"}},
 	{"Copy the admin password", []string{"compose", "password"}},
 	{"Show the status", []string{"compose", "status"}},
 	{"Show the logs", []string{"compose", "logs"}},

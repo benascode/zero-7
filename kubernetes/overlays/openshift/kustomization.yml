@@ -1,4 +1,4 @@
-# OpenShift 4.x / OKD: everything runs in the cluster like on-prem (PostgreSQL with
+# OpenShift 4.x / OKD: everything runs in the cluster (PostgreSQL with
 # CloudNativePG from OperatorHub, object storage with SeaweedFS), pods under the
 # restricted-v2 SCC, traffic through Routes. Secrets from local, uncommitted files
 # (or Vault/OpenBao with the external-secrets component).

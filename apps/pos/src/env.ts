@@ -29,9 +29,6 @@ export const env = loadEnv({
     .optional(),
   /** Address of the till (TWINT returns there after paying on the same device). */
   POS_PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
-  /** bexio access token (Personal Access Token or OAuth): closed sessions are booked there. */
-  BEXIO_TOKEN: z.string().min(20).optional(),
-  BEXIO_API_URL: z.url({ protocol: /^https$/ }).default('https://api.bexio.com'),
   /** Accounts the closing of a session is booked to (Swiss SME chart; check with your books). */
   BOOKKEEPING_ACCOUNT_CASH: z
     .string()
@@ -62,16 +59,5 @@ export const env = loadEnv({
     .string()
     .regex(/^\d{3,8}$/)
     .default('2000'),
-  /**
-   * bexio sales tax per VAT rate when several share a rate (e.g. 0 %): "810=UN81,260=UR26"
-   * (rate in basis points = bexio tax code). Unset: the one active sales tax of each rate.
-   */
-  BEXIO_TAX_CODES: z
-    .string()
-    .max(500)
-    .refine((v) => v.split(',').every((pair) => /^\d{1,4}=[\w.-]{1,20}$/.test(pair)), {
-      message: 'rate=code pairs separated by commas',
-    })
-    .optional(),
 });
 export type Env = typeof env;

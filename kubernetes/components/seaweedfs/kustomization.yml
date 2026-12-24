@@ -1,5 +1,5 @@
-# S3-compatible object storage in the cluster (SeaweedFS, Apache-2.0), for on-prem, Azure
-# (Azure Blob does not speak S3) and OpenShift. Data on a persistent volume. For high
+# S3-compatible object storage in the cluster (SeaweedFS, Apache-2.0), for OpenShift and Azure
+# (Azure Blob does not speak S3). Data on a persistent volume. For high
 # availability switch to the official SeaweedFS Helm chart or Rook-Ceph; the app does not notice.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component

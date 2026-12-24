@@ -157,7 +157,7 @@ func TestReleaseOfKeepsTheDigestOfRunningReplicas(t *testing.T) {
 	if rel.Tag != "v1" || rel.Image("zero7-pos-app") != DefaultRegistry+"/zero7-pos-app:v1@"+testDigest {
 		t.Fatalf("%+v", rel)
 	}
-	if !strings.Contains(string(releaseKustomization(OnPrem, rel)), "digest: "+testDigest) {
+	if !strings.Contains(string(releaseKustomization(OpenShift, rel)), "digest: "+testDigest) {
 		t.Fatal("kustomization without digest")
 	}
 }

@@ -319,7 +319,11 @@ func newStackCmds(o *options, in *bufio.Reader, interactive bool, stdout, stderr
 	}
 	stackFlags(downCmd)
 
-	return []*cobra.Command{setupCmd, initCmd, upCmd, seedCmd, openCmd, passwordCmd, statusCmd, logsCmd, downCmd}
+	trustCmd := newTrustCmd(o, stdout, stderr)
+	stackFlags(trustCmd)
+
+	return []*cobra.Command{setupCmd, initCmd, upCmd, seedCmd, openCmd, trustCmd, passwordCmd,
+		statusCmd, logsCmd, downCmd}
 }
 
 var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
@@ -527,18 +531,8 @@ func runUp(ctx context.Context, o *options, stdout, stderr io.Writer) error {
 	if o.tag == "" {
 		return errors.New("--tag is required (development build without a release)")
 	}
-	// One stack per computer: containers set up from another directory belong to another stack.
-	out, err := s.Run.Run(ctx, deploy.Cmd{Name: o.docker, Args: []string{"ps", "--all", "--filter",
-		"label=com.docker.compose.project=" + deploy.ComposeProject, "--format",
-		`{{.Label "com.docker.compose.project.working_dir"}}`}})
-	if err != nil {
-		return fmt.Errorf("docker: %w (is Docker running?)", err)
-	}
-	for _, d := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if d = strings.TrimSpace(d); d != "" && filepath.Clean(d) != filepath.Clean(s.Dir) {
-			return fmt.Errorf("the running zero-7 stack belongs to %s: stop it there first (zero7ctl --root %s compose down)",
-				d, filepath.Dir(d))
-		}
+	if err := checkOwnStack(ctx, s, o.docker); err != nil {
+		return err
 	}
 	// The deployed tag is written into the file afterwards: no links (SetEnvValue refuses them).
 	if st, err := os.Lstat(s.EnvPath()); err != nil {
@@ -622,6 +616,33 @@ func runSeed(c *cobra.Command, o *options, stdout, stderr io.Writer) error {
 // caddyCA is the root of the CA Caddy issues *.localhost certificates with.
 const caddyCA = "/data/caddy/pki/authorities/local/root.crt"
 
+// checkOwnStack refuses when containers of the compose project were set up from another
+// directory: one stack per computer, and they belong to another one.
+func checkOwnStack(ctx context.Context, s deploy.ComposeStack, docker string) error {
+	out, err := s.Run.Run(ctx, deploy.Cmd{Name: docker, Args: []string{"ps", "--all", "--filter",
+		"label=com.docker.compose.project=" + deploy.ComposeProject, "--format",
+		`{{.Label "com.docker.compose.project.working_dir"}}`}})
+	if err != nil {
+		return fmt.Errorf("docker: %w (is Docker running?)", err)
+	}
+	for _, d := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if d = strings.TrimSpace(d); d != "" && filepath.Clean(d) != filepath.Clean(s.Dir) {
+			return fmt.Errorf("the running zero-7 stack belongs to %s: stop it there first (zero7ctl --root %s compose down)",
+				d, filepath.Dir(d))
+		}
+	}
+	return nil
+}
+
+// readCaddyCA reads the local CA out of the running caddy container.
+func readCaddyCA(ctx context.Context, s deploy.ComposeStack, env map[string]string) ([]byte, error) {
+	ca, err := s.Run.Run(ctx, manage(s, env, "exec", "-T", "caddy", "cat", caddyCA))
+	if err != nil {
+		return nil, fmt.Errorf("read the local CA of caddy (is the stack running?): %w", err)
+	}
+	return ca, nil
+}
+
 // seedClient signs in as superadmin. A localhost stack is reached on 127.0.0.1 and trusted
 // through Caddy's own CA, read from the running container.
 func seedClient(ctx context.Context, s deploy.ComposeStack, env map[string]string) (*stock.Client, error) {
@@ -629,9 +650,9 @@ func seedClient(ctx context.Context, s deploy.ComposeStack, env map[string]strin
 	t := httpx.Transport("", false)
 	if deploy.IsLocalHost(api) {
 		t = httpx.Transport("127.0.0.1:443", false)
-		ca, err := s.Run.Run(ctx, manage(s, env, "exec", "-T", "caddy", "cat", caddyCA))
+		ca, err := readCaddyCA(ctx, s, env)
 		if err != nil {
-			return nil, fmt.Errorf("read the local CA of caddy: %w", err)
+			return nil, err
 		}
 		if err := httpx.TrustOnly(t, ca); err != nil {
 			return nil, fmt.Errorf("local CA of caddy: %w", err)

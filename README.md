@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="zero-7 - online shop and till app in front of the Vendure commerce core and the inventory, point-of-sale and notification services, connected by NATS JetStream, deployable to AWS, Azure, GCP, OpenShift, on-prem Kubernetes and Docker Compose" width="100%">
+  <img src=".github/assets/banner.svg" alt="zero-7 - online shop and till app in front of the Vendure commerce core and the inventory, point-of-sale and notification services, connected by NATS JetStream, deployable to AWS, Azure, GCP, OpenShift and Docker Compose" width="100%">
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
   <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/postgresql-19-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 19"></a>
   <a href="https://nats.io/"><img src="https://img.shields.io/badge/nats-JetStream-27AAE1?logo=natsdotio&logoColor=white" alt="NATS JetStream"></a>
   <a href="https://kubernetes.io/"><img src="https://img.shields.io/badge/kubernetes-1.37%20%7C%20OpenShift-326CE5?logo=kubernetes&logoColor=white" alt="Kubernetes 1.37 and OpenShift"></a>
-  <a href="https://opentofu.org/"><img src="https://img.shields.io/badge/opentofu-1.13.11-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.11"></a>
+  <a href="https://opentofu.org/"><img src="https://img.shields.io/badge/opentofu-1.13.13-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.13"></a>
   <a href="https://github.com/features/actions"><img src="https://img.shields.io/badge/github%20actions-CI-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions"></a>
   <a href="https://docs.gitlab.com/ci/"><img src="https://img.shields.io/badge/gitlab%20ci-fallback-FC6D26?logo=gitlab&logoColor=white" alt="GitLab CI fallback"></a>
 </p>
@@ -29,18 +29,18 @@
 Inventory, point of sale, online shop and website for **zero-7**, a children's store in Zurich. Built only on
 free open source. Vendure is the commerce core; inventory, point of sale and notifications run as separate
 services that talk through NATS JetStream. The platform is **cloud-neutral**: the same images run on AWS, Azure,
-Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose.
+Google Cloud, OpenShift or a single host with Docker Compose.
 
 ## Contents
 
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
-- [Quick start (local development)](#quick-start-local-development)
+- [Quick start](#quick-start)
 - [Configuration](#configuration)
 - [Deployment](#deployment)
 - [Operations](#operations)
-- [CI/CD](#cicd)
+- [Continuous integration](#continuous-integration)
 - [Security](#security)
 - [Design notes](#design-notes)
 - [Limitations](#limitations)
@@ -68,8 +68,8 @@ Google Cloud, OpenShift, on-prem Kubernetes or a single host with Docker Compose
   other registers only for store management. Card on a Stripe Terminal reader per register and TWINT by QR code
   (ADR-0009): the receipt is booked only after Stripe confirms the payment, storno and returns are paid back through
   Stripe; with Stripe test keys a simulated reader and test cards make a free demo. Without Stripe, card and TWINT
-  are booked as paid on an external terminal. Daily closings for the books: one compound entry per session as CSV
-  and, with a bexio token, booked in bexio (ADR-0010).
+  are booked as paid on an external terminal. Books: one compound entry per closed session, downloaded per day or
+  period as product-neutral CSV for any bookkeeping software (ADR-0012).
 - **Stock app** in the same PWA: scan a barcode (hand scanner or the device camera), show the product, capture
   unknown products as drafts (quick capture) with own EAN-13 codes for products without a manufacturer code.
   Labels as PDF for A4 sheets (3 × 8, 70 × 37 mm: name, size/colour, price, EAN barcode) from scanned articles or a
@@ -121,7 +121,25 @@ flowchart LR
    notification service sends e-mails for order events and low stock.
 5. Releases are rolled out by `zero7ctl deploy`: database setup and migrations first, then the apps.
 
+## Quick start
+
+The shop, till and dashboard on your own computer with demo data: install [Docker](https://docs.docker.com/get-docker/)
+(Docker Desktop on macOS and Windows) and [`zero7ctl`](#install-zero7ctl), then:
+
+```sh
+zero7ctl compose setup   # once: settings, signed images, base data and fictional sample stock
+zero7ctl compose trust   # once: the browsers trust the local certificates (macOS, Windows ask to confirm)
+zero7ctl                 # menu: open shop, till and dashboard, copy the admin password, update
+```
+
+The shop is at <https://www.localhost>, the till at <https://kasse.localhost>, the dashboard at
+<https://api.localhost/dashboard> (only on this computer). On Linux `trust` writes the CA file to import in the browser's certificate settings. `zero7ctl compose trust --remove`
+takes the trust back. Details and real domains:
+[Single host](#1-single-host-docker-compose).
+
 ## Requirements
+
+Running a release needs only Docker and `zero7ctl` (above). For development and the cluster targets:
 
 | Tool                | Version        | Needed for                                   |
 | ------------------- | -------------- | -------------------------------------------- |
@@ -132,41 +150,18 @@ flowchart LR
 | kubectl (or `oc`)   | 1.37           | Kubernetes and OpenShift targets             |
 | OpenTofu            | 1.13 or later  | cloud infrastructure (`tofu/`)               |
 
-## Quick start (local development)
-
-```bash
-pnpm install
-pnpm infra:up                      # PostgreSQL 19, S3 (SeaweedFS), NATS, Mailpit
-for app in api inventory notification pos; do cp apps/$app/.env.example apps/$app/.env; done
-cp apps/shop/.env.example apps/shop/.env.local
-pnpm build                         # the services run from dist/
-pnpm db:populate                   # commerce migrations + base data (CHF, VAT, roles, stock locations)
-pnpm db:migrate                    # service migrations (one schema per service locally)
-pnpm dev                           # all apps
-```
-
-| URL                               | What                                                                 |
-| --------------------------------- | -------------------------------------------------------------------- |
-| <http://localhost:3000/dashboard> | Vendure dashboard (sign in with `SUPERADMIN_*` from `apps/api/.env`) |
-| <http://localhost:3001>           | Online shop                                                          |
-| <http://localhost:3002>           | Till and stock app (sign in with a staff user of the API)            |
-| <http://localhost:8025>           | Mailpit (all outgoing e-mail)                                        |
-
-The services listen on 3003 (inventory), 3004 (notification) and 3005 (pos); the till's dev server forwards
-`/admin-api`, `/inventory` and `/pos` so the session cookie stays same-origin.
-
 ## Configuration
 
 Every app validates its settings at start (zod, fail fast). Templates:
 
-| File                                                   | For                                                                    |
-| ------------------------------------------------------ | ---------------------------------------------------------------------- |
-| `apps/api/.env.example`                                | commerce core: database, cookie secret, super admin, S3, NATS, payment |
-| `apps/{inventory,notification,pos}/.env.example`       | services: port, database/schema, NATS, admin API URL, SMTP             |
-| `apps/shop/.env.example`                               | shop: public URLs, internal API URL, image host, Stripe key, operator  |
-| `docker-compose/.env.example`                          | Compose target: host names, release, all secrets                       |
-| `kubernetes/overlays/{onprem,openshift}/*.env.example` | on-prem/OpenShift secrets (cloud overlays use the vault)               |
-| `tofu/<cloud>/variables.tf`                            | cloud infrastructure (`api_allowed_cidrs` only for direct deploys)     |
+| File                                             | For                                                                               |
+| ------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `apps/api/.env.example`                          | commerce core: database, cookie secret, super admin, S3, NATS, payment            |
+| `apps/{inventory,notification,pos}/.env.example` | services: port, database/schema, NATS, admin API URL, SMTP                        |
+| `apps/shop/.env.example`                         | shop: public URLs, internal API URL, image host, Stripe key, operator             |
+| `docker-compose/.env.example`                    | Compose target: host names, release, all secrets                                  |
+| `kubernetes/overlays/openshift/*.env.example`    | OpenShift secrets (cloud overlays use the vault)                                  |
+| `tofu/<cloud>/variables.tf`                      | cloud infrastructure (`api_allowed_cidrs`: admin networks for the Kubernetes API) |
 
 Secrets never go into the repository: generate them with `zero7ctl secret`, keep `.env` files at mode 600, and
 use the platform vault through External Secrets in the clouds.
@@ -196,82 +191,115 @@ Stripe account, `PAYMENT_DEMO=true` places orders without payment (refused next 
 changing these settings, run the base data step once more (`populate.js`): it switches the payment methods of the
 shop on or off. In Kubernetes the keys come from the optional secret `zero7-stripe`.
 
-### Books of the till (bexio)
+### Books of the till
 
 Every closed session is one compound entry: cash, card and TWINT against revenue per VAT rate, rounding and the
-cash difference (ADR-0010). A session waits until Stripe has answered its refunds; a refund Stripe refuses later gets
-a correcting entry of its own. Store management downloads the entries of a day as CSV under "Kassen"; with a bexio
-token they are booked in bexio in the background, once per session.
+cash difference. A session waits until Stripe has answered its refunds; a refund Stripe refuses later gets a
+correcting entry of its own. Store management downloads the entries of a day or of a period (at most 366 days) as
+product-neutral CSV under "Kassen"; the bookkeeping software imports it (ADR-0012). File format and import:
+[`docs/operations/bookkeeping-export.md`](docs/operations/bookkeeping-export.md).
 
-| Setting                               | Where        | Meaning                                                                  |
-| ------------------------------------- | ------------ | ------------------------------------------------------------------------ |
-| `BEXIO_TOKEN`                         | pos (secret) | bexio Personal Access Token or OAuth access token; unset: CSV only       |
-| `BOOKKEEPING_ACCOUNT_CASH`            | pos          | cash account (default `1000`)                                            |
-| `BOOKKEEPING_ACCOUNT_CARD` / `_TWINT` | pos          | clearing accounts of card and TWINT payments (default `1090`)            |
-| `BOOKKEEPING_ACCOUNT_REVENUE`         | pos          | revenue, booked per VAT rate with bexio's sales tax (default `3200`)     |
-| `BOOKKEEPING_ACCOUNT_ROUNDING`        | pos          | cash rounding (default `3800`)                                           |
-| `BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE` | pos          | counted minus expected cash (default `3800`)                             |
-| `BOOKKEEPING_ACCOUNT_REFUNDS_DUE`     | pos          | card/TWINT refunds Stripe refused, owed to the customer (default `2000`) |
-| `BEXIO_TAX_CODES`                     | pos          | bexio tax code per VAT rate where several share one (`810=UN81,0=UN00`)  |
+| Setting                               | Where | Meaning                                                                  |
+| ------------------------------------- | ----- | ------------------------------------------------------------------------ |
+| `BOOKKEEPING_ACCOUNT_CASH`            | pos   | cash account (default `1000`)                                            |
+| `BOOKKEEPING_ACCOUNT_CARD` / `_TWINT` | pos   | clearing accounts of card and TWINT payments (default `1090`)            |
+| `BOOKKEEPING_ACCOUNT_REVENUE`         | pos   | revenue, one line per VAT rate (default `3200`)                          |
+| `BOOKKEEPING_ACCOUNT_ROUNDING`        | pos   | cash rounding (default `3800`)                                           |
+| `BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE` | pos   | counted minus expected cash (default `3800`)                             |
+| `BOOKKEEPING_ACCOUNT_REFUNDS_DUE`     | pos   | card/TWINT refunds Stripe refused, owed to the customer (default `2000`) |
 
-The defaults follow the Swiss SME chart of accounts: check them with the fiduciary. In Kubernetes the token comes
-from the optional secret `zero7-bexio`.
+The defaults follow the Swiss SME chart of accounts: check them with the fiduciary.
 
 ## Deployment
 
-Images are built and scanned by CI and pushed to `ghcr.io/benascode/zero-7/zero7-<app>:<git-sha>` from `main`, for
-amd64 and arm64 (e.g. Macs with Apple chips run them natively).
-Download `zero7ctl` from the [releases](https://github.com/benascode/zero-7/releases) (see
-[Single host](#single-host-docker-compose)) or build it from the repository: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl`.
+CI builds and scans the images on `main` and pushes them for amd64 and arm64 (e.g. Macs with Apple chips run them
+natively) to `ghcr.io/benascode/zero-7/zero7-<app>:<git-sha>`, signed with cosign. Every option deploys these signed
+images with `zero7ctl`:
 
-| Target                         | Infrastructure                      | Guide                                                                              |
-| ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------------- |
-| AWS (EKS, Zurich)              | `tofu/aws`                          | [`tofu/README.md`](tofu/README.md), [`kubernetes/README.md`](kubernetes/README.md) |
-| Azure (AKS, Switzerland North) | `tofu/azure`                        | same                                                                               |
-| GCP (GKE, Zurich)              | `tofu/gcp`                          | same                                                                               |
-| OpenShift / OKD                | existing cluster                    | [`kubernetes/README.md`](kubernetes/README.md)                                     |
-| On-prem Kubernetes             | existing cluster (k3s, RKE2, Talos) | [`kubernetes/README.md`](kubernetes/README.md)                                     |
-| Single host (Docker Compose)   | any Linux host with Docker          | below                                                                              |
+| #   | Option                                                           | Infrastructure                                   | Deployed with                   |
+| --- | ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------- |
+| 1   | [Single host (Docker Compose)](#1-single-host-docker-compose)    | one computer with Docker (macOS, Linux, Windows) | `zero7ctl compose setup` / `up` |
+| 2   | [OpenShift / OKD](#2-openshift--okd)                             | existing cluster                                 | `zero7ctl deploy openshift`     |
+| 3   | [Azure (AKS, Switzerland North)](#3-azure-aks-switzerland-north) | `tofu/azure`                                     | `zero7ctl deploy azure`         |
+| 4   | [GCP (GKE, Zurich)](#4-gcp-gke-zurich)                           | `tofu/gcp`                                       | `zero7ctl deploy gcp`           |
+| 5   | [AWS (EKS, Zurich)](#5-aws-eks-zurich)                           | `tofu/aws`                                       | `zero7ctl deploy aws`           |
+| 6   | [CI/CD (GitHub Actions)](#6-cicd-github-actions)                 | the clusters of options 2 to 5                   | workflow **Release** and GitOps |
 
-Kubernetes and OpenShift:
+### Install zero7ctl
 
-```bash
-zero7ctl render <aws|azure|gcp|openshift|onprem> --tag <git-sha>     # check the manifests
-zero7ctl capacity <aws|azure|gcp|openshift|onprem> --tag <git-sha>   # requests against a quota
-zero7ctl deploy <aws|azure|gcp|openshift|onprem> --tag <git-sha>     # setup, migrations, apps
+`zero7ctl` is one file. These commands put the latest release into a folder that is already in the `PATH`, so
+`zero7ctl` works in every terminal and folder. Run them again to install a newer release.
+
+macOS (Apple chip; on an Intel Mac use `zero7ctl-darwin-amd64`):
+
+```sh
+new=$(mktemp -d) &&
+  curl -fsSLo "$new/zero7ctl" https://github.com/benascode/zero-7/releases/latest/download/zero7ctl-darwin-arm64 &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 0755 "$new/zero7ctl" /usr/local/bin/zero7ctl &&
+  rm -rf "$new" &&
+  zero7ctl --version
 ```
 
-Or GitOps: the workflow **Release** writes the verified release to the branch `gitops/<target>`, Argo CD or
-Flux in the cluster applies it in the same order (`zero7ctl gitops`, see
-[`kubernetes/README.md`](kubernetes/README.md#gitops-argo-cd-or-flux)). No runner needs access to the Kubernetes
-API.
+Linux (on ARM use `zero7ctl-linux-arm64`):
 
-### Single host (Docker Compose)
+```sh
+new=$(mktemp -d) &&
+  curl -fsSLo "$new/zero7ctl" https://github.com/benascode/zero-7/releases/latest/download/zero7ctl-linux-amd64 &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 0755 "$new/zero7ctl" /usr/local/bin/zero7ctl &&
+  rm -rf "$new" &&
+  zero7ctl --version
+```
+
+Windows, in PowerShell without administrator rights (on ARM use `zero7ctl-windows-arm64.exe`):
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  $new = "$env:TEMP\zero7ctl.exe"
+  Invoke-WebRequest -UseBasicParsing -OutFile $new `
+    https://github.com/benascode/zero-7/releases/latest/download/zero7ctl-windows-amd64.exe
+  Move-Item -Force $new "$env:LOCALAPPDATA\Microsoft\WindowsApps\zero7ctl.exe"
+  zero7ctl --version
+}
+```
+
+`zero7ctl update` replaces the program itself where it may write (Windows); in `/usr/local/bin` it points to the
+install command above. To check a download by hand, fetch `checksums.txt` and `checksums.txt.sigstore.json` of the
+release, then: `cosign verify-blob --key go/internal/deploy/cosign.pub --bundle checksums.txt.sigstore.json
+--rekor-threshold=0 --timestamp-threshold=0 checksums.txt` and compare `shasum -a 256` of the file with its line in
+`checksums.txt` (e.g. `zero7ctl-darwin-arm64`).
+
+From a repository checkout: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl` (a development build, it works on the
+files of the checkout).
+
+### 1. Single host (Docker Compose)
 
 Caddy terminates TLS in front: Let's Encrypt for a real domain, its own CA for `*.localhost`. Needs Docker (Docker
 Desktop on macOS and Windows). A release of `zero7ctl` carries the stack files of its commit and deploys that
-commit's signed images, so no repository checkout is needed. On a Mac with Apple chips:
+commit's signed images, so no repository checkout is needed:
 
-```bash
-curl -fsSLo zero7ctl https://github.com/benascode/zero-7/releases/latest/download/zero7ctl-darwin-arm64 && chmod +x zero7ctl
-./zero7ctl
+```sh
+zero7ctl compose setup   # once: settings, start, base data
+zero7ctl                 # menu
 ```
 
-Other platforms: `zero7ctl-darwin-amd64`, `-linux-amd64`, `-linux-arm64`, `-windows-amd64.exe`, `-windows-arm64.exe`.
 Started without arguments, `zero7ctl` shows a menu; every entry is also a command:
 
 | Command                                                  | Does                                                                                                                            |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Command                                                  | Does                                                                                                                            |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------                        |
 | `zero7ctl compose setup`                                 | first start: `init`, `up` and `seed` in one step                                                                                |
 | `zero7ctl compose init`                                  | writes the stack to `~/zero7` (`ZERO7_HOME`) and `docker-compose/.env` with new secrets; asks for store name, e-mail and domain |
 | `zero7ctl compose up`                                    | checks the signatures, then starts or updates the stack with the release images                                                 |
 | `zero7ctl compose seed`                                  | base data (populate); on `localhost` also the fictional sample stock, released to the shop                                      |
 | `zero7ctl compose open`                                  | opens shop, till and dashboard in the browser                                                                                   |
+| `zero7ctl compose trust [--remove]`                      | `localhost` only: adds Caddy's local CA to the user's certificates (macOS keychain, Windows store; Linux: file for the browser) |
 | `zero7ctl compose password`                              | copies the password of `superadmin` to the clipboard (never printed)                                                            |
 | `zero7ctl compose status`, `logs [-f] [service]`, `down` | containers, logs, stop (data and settings stay)                                                                                 |
 | `zero7ctl update`                                        | replaces `zero7ctl` with the latest release (signed checksums checked), then runs `compose up`                                  |
+
+After installing a new release with the commands above, `zero7ctl compose up` moves the stack to it.
 
 Domain `localhost` (the default) gives `www.localhost`, `api.localhost` and `kasse.localhost` on this computer only:
 Caddy listens on the loopback address (`docker-compose/compose.localhost.yml`), uses its own CA, and `init` turns on
@@ -280,13 +308,8 @@ can be forced with `--demo-payment`, `--sample`). Mail stays off (`EMAIL_DISABLE
 `docker-compose/.env`. One stack per computer: when `init` finds the data of another one (Docker volumes
 `zero7-prod_*`), it stops; `--adopt <its .env>` keeps that data, `--delete-old-data` deletes it.
 
-To check a download by hand, fetch `checksums.txt` and `checksums.txt.sigstore.json` of the release, then:
-`cosign verify-blob --key go/internal/deploy/cosign.pub --bundle checksums.txt.sigstore.json --rekor-threshold=0
---timestamp-threshold=0 checksums.txt` and compare `shasum -a 256 zero7ctl` with the line of your file in
-`checksums.txt` (e.g. `zero7ctl-darwin-arm64`).
-
 From a repository checkout (a development build of `zero7ctl`) the same commands work on `docker-compose/` of the
-repository, with `--tag <git-sha>` for `up`; or by hand:
+repository, with `--tag <git-sha>` for `setup` and `up`; or by hand:
 
 ```bash
 cp docker-compose/.env.example docker-compose/.env && chmod 600 docker-compose/.env   # fill in
@@ -297,6 +320,78 @@ zero7ctl compose seed                                                           
 The Compose deploy writes a TLS certificate for PostgreSQL and NATS, pulls the release, runs database setup and
 migrations and starts the stack. It keeps the current number of replicas.
 
+**Scaling:** `zero7ctl compose autoscale` scales api, shop, worker and the services between their minimum and maximum
+(target: 70 % of one CPU core per replica, Caddy balances); on a Linux server it runs as the systemd unit
+`docker-compose/zero7-autoscale.service`. The limit is the CPU of the one host. Details: [`docs/operations/load-and-scaling.md`](docs/operations/load-and-scaling.md).
+
+### 2. OpenShift / OKD
+
+An existing OpenShift 4.x or OKD cluster; everything runs in it: PostgreSQL with CloudNativePG from OperatorHub (or
+the `postgres-statefulset` component without cluster rights) and S3 storage with SeaweedFS. Secrets come from the
+local `*.env` files of `kubernetes/overlays/openshift` (never committed) or from Vault/OpenBao. Managed OpenShift
+with a namespace quota (APPUiO Cloud): components `small-quota` and `appuio`. Guide:
+[`kubernetes/README.md`](kubernetes/README.md).
+
+**Scaling:** a HorizontalPodAutoscaler per service (e.g. api and shop 2 to 10 pods at 70 % CPU). More nodes come
+from the cluster's own autoscaling (MachineAutoscaler), if its operator set it up. With `small-quota` every workload
+stays at one pod; `zero7ctl capacity openshift --tag <git-sha>` adds up the requests to compare with the quota.
+
+### 3. Azure (AKS, Switzerland North)
+
+`tofu/azure` provides AKS, PostgreSQL Flexible Server and Key Vault; SeaweedFS in the cluster stores the images
+(Azure Blob does not speak S3). Guides: [`tofu/README.md`](tofu/README.md), then
+[`kubernetes/README.md`](kubernetes/README.md).
+
+**Scaling:** the HorizontalPodAutoscalers of the services; the AKS cluster autoscaler adds nodes between 2 and 4
+(`tofu/azure`, size `node_vm_size`).
+
+### 4. GCP (GKE, Zurich)
+
+`tofu/gcp` provides GKE Autopilot, Cloud SQL, Cloud Storage (HMAC keys) and Secret Manager in europe-west6. Guides:
+[`tofu/README.md`](tofu/README.md), then [`kubernetes/README.md`](kubernetes/README.md).
+
+**Scaling:** the HorizontalPodAutoscalers of the services; GKE Autopilot adds and removes nodes itself (billed by
+the pods' requests).
+
+### 5. AWS (EKS, Zurich)
+
+`tofu/aws` provides EKS Auto Mode, RDS, S3 (IAM role, no static keys) and Secrets Manager in eu-central-2. Guides:
+[`tofu/README.md`](tofu/README.md), then [`kubernetes/README.md`](kubernetes/README.md).
+
+**Scaling:** the HorizontalPodAutoscalers of the services; EKS Auto Mode (node pool `general-purpose`) adds and
+removes nodes itself.
+
+Options 2 to 5 are rolled out by hand the same way, from a repository checkout on an admin computer (the release
+of `zero7ctl` carries only the Compose stack; `--root` points to a checkout elsewhere):
+
+```bash
+zero7ctl render <openshift|azure|gcp|aws> --tag <git-sha>     # check the manifests
+zero7ctl capacity <openshift|azure|gcp|aws> --tag <git-sha>   # requests against a quota
+zero7ctl deploy <openshift|azure|gcp|aws> --tag <git-sha>     # setup, migrations, apps
+```
+
+### 6. CI/CD (GitHub Actions)
+
+The pipeline releases to the clusters of options 2 to 5 without access to their Kubernetes API:
+
+1. Every push to `main` runs **CI**: lint, tests, image build, Trivy scan, signature and an end-to-end test on
+   Docker Compose ([Continuous integration](#continuous-integration)). The images are tagged with the commit SHA.
+2. The workflow **Release** (`.github/workflows/release.yml`, started by hand with target and commit SHA in the
+   environment `release-<target>`; give it required reviewers to approve each release) checks the image signatures, renders the target with `zero7ctl gitops`
+   and pushes it to the branch `gitops/<target>`.
+3. Argo CD or Flux in the cluster applies it in the order of `zero7ctl deploy` (setup, migrations, apps).
+
+A Git branch must not hold secrets, so GitOps needs the secrets in a vault (External Secrets): the cloud overlays
+have it, OpenShift needs Vault or OpenBao. Setup: [`kubernetes/README.md`](kubernetes/README.md#gitops-argo-cd-or-flux).
+A tag `vX.Y.Z` on a commit of `main` whose images CI signed publishes `zero7ctl` itself (workflow **zero7ctl
+release**). There is no pipeline deploy for
+option 1.
+
+**Scaling:** as in the target cluster. A release never resets the number of pods: the Deployments with an autoscaler set no `replicas`,
+so the autoscalers keep theirs.
+
+### Signed images
+
 Every deploy first checks the cosign signature of all six images against the project key built into `zero7ctl`
 (`go/internal/deploy/cosign.pub`) and rolls out the verified digests, so a moved tag cannot slip in. cosign runs from
 `PATH` or as its pinned container image. Images you built yourself on the host (`--registry local`, Compose only:
@@ -304,8 +399,8 @@ never pulled, not checked) skip it; `--skip-signature-check` turns the check off
 
 ## Operations
 
-- **Scaling and peak days:** [`docs/operations/load-and-scaling.md`](docs/operations/load-and-scaling.md): HPAs,
-  the Compose autoscaler as a systemd unit (`docker-compose/zero7-autoscale.service`) and the load test:
+- **Scaling and peak days:** each deployment option above names how it scales; [`docs/operations/load-and-scaling.md`](docs/operations/load-and-scaling.md) has the
+  limits per service, the Compose autoscaler and the load test:
 
   ```bash
   zero7ctl loadtest --shop-url https://www.example.ch --api-url https://api.example.ch --rate 50 --duration 10m
@@ -351,7 +446,7 @@ never pulled, not checked) skip it; `--skip-signature-check` turns the check off
   not converted: dump and restore them (`pg_dumpall`) or start with an empty volume. Run one `zero7ctl deploy` at a
   time per cluster or host.
 
-## CI/CD
+## Continuous integration
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push to `main` and every pull
 request:
@@ -362,7 +457,7 @@ request:
 | `test`          | unit tests, build of all apps                                                                                          |
 | `integration`   | services and messaging against PostgreSQL 19 and NATS; all commerce migrations on an empty DB                          |
 | `go`            | `zero7ctl`: vet, race tests, release builds with the stack files, golangci-lint (Linux and Windows), govulncheck       |
-| `manifests`     | all five overlays rendered and validated with kubeconform (incl. CRDs and OpenShift Routes); `tofu fmt` and `validate` |
+| `manifests`     | all four overlays rendered and validated with kubeconform (incl. CRDs and OpenShift Routes); `tofu fmt` and `validate` |
 | `security`      | gitleaks (full history), Trivy configuration scan, `pnpm audit`                                                        |
 | `images`        | six images for amd64 and arm64 (native runners) built and scanned with Trivy (every fixable finding fails); read-only  |
 | `e2e`           | the whole stack on Docker Compose via `zero7ctl deploy compose`, then a ZAP baseline scan                              |
@@ -380,7 +475,11 @@ A tag `v1.2.3` on a `main` commit whose images are published starts **zero7ctl r
 builds `zero7ctl` for macOS, Linux and Windows (amd64, arm64) with the stack files and the commit built in, signs
 `checksums.txt` with the same key (`checksums.txt.sigstore.json`) and publishes a GitHub release.
 
-The same checks (except `e2e`) run on GitLab CI with [`ci/gitlab-ci.yml`](ci/gitlab-ci.yml) as a fallback. Versions
+GitLab CI ([`ci/gitlab-ci.yml`](ci/gitlab-ci.yml)) is a fallback with the core checks: lint, tests, integration,
+`zero7ctl` tests and golangci-lint, rendering of the four overlays, `tofu validate`, gitleaks, Trivy and `pnpm audit`,
+image builds; on the default branch it pushes the images per architecture of the runner to the GitLab registry
+(`:<sha>` and `:latest`) and signs them. Not there: the StatefulSet and GitOps variants, the multi-arch index, the
+`zero7ctl` release and `e2e`. Versions
 are pinned (actions by commit SHA, images by digest) and updated by hand; there is no Dependabot or Renovate.
 
 ## Security
@@ -393,17 +492,17 @@ checks, append-only journals.
 
 Architecture decisions are in [`docs/adr/`](docs/adr):
 
-| ADR                                                         | Decision                                                  |
-| ----------------------------------------------------------- | --------------------------------------------------------- |
-| [0001](docs/adr/0001-modular-monolith-with-vendure.md)      | Vendure as commerce core (partly superseded by 0008)      |
-| [0003](docs/adr/0003-migrations-instead-of-synchronize.md)  | Schema changes only through migrations                    |
-| [0004](docs/adr/0004-money-in-rappen.md)                    | Money as integers in Rappen                               |
-| [0006](docs/adr/0006-portability-with-kubernetes.md)        | Kubernetes and open standards, OpenTofu                   |
-| [0007](docs/adr/0007-draft-and-release-through-channels.md) | Draft and release through Vendure channels                |
-| [0008](docs/adr/0008-microservices.md)                      | Services around the commerce core, NATS with outbox/inbox |
-| [0009](docs/adr/0009-card-and-twint-at-the-till.md)         | Card and TWINT at the till through Stripe                 |
-| [0010](docs/adr/0010-books-of-the-till-in-bexio.md)         | Books of the till in bexio                                |
-| [0011](docs/adr/0011-fewer-moving-parts-queue-and-mail.md)  | Job queue in PostgreSQL and own account mails             |
+| ADR                                                         | Decision                                                   |
+| ----------------------------------------------------------- | ---------------------------------------------------------- |
+| [0001](docs/adr/0001-modular-monolith-with-vendure.md)      | Vendure as commerce core (partly superseded by 0008)       |
+| [0003](docs/adr/0003-migrations-instead-of-synchronize.md)  | Schema changes only through migrations                     |
+| [0004](docs/adr/0004-money-in-rappen.md)                    | Money as integers in Rappen                                |
+| [0006](docs/adr/0006-portability-with-kubernetes.md)        | Kubernetes and open standards, OpenTofu                    |
+| [0007](docs/adr/0007-draft-and-release-through-channels.md) | Draft and release through Vendure channels                 |
+| [0008](docs/adr/0008-microservices.md)                      | Services around the commerce core, NATS with outbox/inbox  |
+| [0009](docs/adr/0009-card-and-twint-at-the-till.md)         | Card and TWINT at the till through Stripe                  |
+| [0011](docs/adr/0011-fewer-moving-parts-queue-and-mail.md)  | Job queue in PostgreSQL and own account mails              |
+| [0012](docs/adr/0012-books-of-the-till-as-neutral-csv.md)   | Books of the till as product-neutral CSV (supersedes 0010) |
 
 Specifications: [`docs/spec/`](docs/spec).
 
@@ -413,10 +512,35 @@ Specifications: [`docs/spec/`](docs/spec).
   a full invoice with name and address gets it from the commerce dashboard, not from the till.
 - Docker Compose runs on one host: it scales up to that host's CPU, not beyond (see the load test reference).
 - The stock import matches variants by GTIN only: rows need a valid manufacturer or own code.
-- bexio entries are sent gross with the tax code; confirm this with a bexio test account before going live. bexio
-  Personal Access Tokens expire after 60 days (ADR-0010).
+- The books are exported, not sent: importing the CSV is a manual step per period in the bookkeeping software
+  (ADR-0012).
 
 ## Development
+
+### Local development
+
+```bash
+pnpm install
+pnpm infra:up                      # PostgreSQL 19, S3 (SeaweedFS), NATS, Mailpit
+for app in api inventory notification pos; do cp apps/$app/.env.example apps/$app/.env; done
+cp apps/shop/.env.example apps/shop/.env.local
+pnpm build                         # the services run from dist/
+pnpm db:populate                   # commerce migrations + base data (CHF, VAT, roles, stock locations)
+pnpm db:migrate                    # service migrations (one schema per service locally)
+pnpm dev                           # all apps
+```
+
+| URL                               | What                                                                 |
+| --------------------------------- | -------------------------------------------------------------------- |
+| <http://localhost:3000/dashboard> | Vendure dashboard (sign in with `SUPERADMIN_*` from `apps/api/.env`) |
+| <http://localhost:3001>           | Online shop                                                          |
+| <http://localhost:3002>           | Till and stock app (sign in with a staff user of the API)            |
+| <http://localhost:8025>           | Mailpit (all outgoing e-mail)                                        |
+
+The services listen on 3003 (inventory), 3004 (notification) and 3005 (pos); the till's dev server forwards
+`/admin-api`, `/inventory` and `/pos` so the session cookie stays same-origin.
+
+### Checks
 
 ```bash
 pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build

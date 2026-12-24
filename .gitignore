@@ -20,7 +20,7 @@ apps/api/static/assets/
 # Mailbox of the former Vendure e-mail plugin (development): may hold account tokens.
 apps/api/static/email/
 
-# Kubernetes on-prem/OpenShift: local secret files
+# Kubernetes (OpenShift overlay): local secret files
 kubernetes/overlays/*/secrets.env
 kubernetes/overlays/*/s3.env
 kubernetes/overlays/*/inventory.env
@@ -44,6 +44,7 @@ crash.log
 docker-compose/.env
 docker-compose/tls/
 docker-compose/.zero7.lock
+docker-compose/caddy-local-root.crt
 
 # Private keys anywhere
 *.key

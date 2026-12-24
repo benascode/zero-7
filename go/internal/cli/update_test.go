@@ -177,3 +177,28 @@ func TestUpdateNeverGoesBackOnItsOwn(t *testing.T) {
 		t.Error("olderVersion")
 	}
 }
+
+func TestUpdateExplainsAProgramItCannotReplace(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder without write permission")
+	}
+	exe := fakeReleases(t, "new program", sum("new program"))
+	dir := filepath.Dir(exe)
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: test folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: test folder
+	rec := &recorder{}
+	runner = func(io.Writer) deploy.Runner { return rec }
+	_, errOut, code := run(t, "update", "--no-stack", "--cosign", "/usr/bin/cosign")
+	if code == 0 || !strings.Contains(errOut, "install v9.9.9 with the install command of the README") ||
+		!strings.Contains(errOut, "/download/v9.9.9/"+assetName(runtime.GOOS, runtime.GOARCH)) || strings.Contains(errOut, "compose up") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("downloaded and checked before the write check: %v", rec.calls)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "old" {
+		t.Fatalf("program replaced: %q", got)
+	}
+}

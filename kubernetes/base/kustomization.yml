@@ -1,4 +1,4 @@
-# Cloud-neutral base. Runs unchanged on AKS, GKE, EKS, OpenShift and k3s/RKE2 on-prem.
+# Cloud-neutral base. Runs unchanged on OpenShift, AKS, GKE and EKS.
 # Platform specifics (DB host, secret source, identity, domains) live in overlays/.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

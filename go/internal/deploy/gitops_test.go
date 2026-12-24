@@ -77,7 +77,7 @@ func TestGitOpsWritesPhasesInRolloutOrder(t *testing.T) {
 
 func TestGitOpsRefusesSecretsAndIncompleteManifests(t *testing.T) {
 	withSecret := gitopsInput + "---\napiVersion: v1\nkind: Secret\nmetadata: {name: zero7-api-secrets, namespace: zero7}\n"
-	if _, err := GitOps([]byte(withSecret), OnPrem, Release{}); err == nil || !strings.Contains(err.Error(), "External Secrets") {
+	if _, err := GitOps([]byte(withSecret), OpenShift, Release{}); err == nil || !strings.Contains(err.Error(), "External Secrets") {
 		t.Fatalf("secret accepted: %v", err)
 	}
 	noMigrations := strings.Replace(gitopsInput, "component: migration", "component: other", 1)

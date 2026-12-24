@@ -21,7 +21,7 @@ data:
   POS_PUBLIC_URL: https://kasse.example.ch
   # Stripe Terminal location of the card readers (tml_…); empty: test mode creates one.
   STRIPE_TERMINAL_LOCATION: ''
-  # Accounts the closing of a session is booked to (CSV and bexio, ADR-0010).
+  # Accounts the closing of a session is booked to (CSV export, ADR-0012).
   BOOKKEEPING_ACCOUNT_CASH: '1000'
   BOOKKEEPING_ACCOUNT_CARD: '1090'
   BOOKKEEPING_ACCOUNT_TWINT: '1090'
@@ -29,5 +29,3 @@ data:
   BOOKKEEPING_ACCOUNT_ROUNDING: '3800'
   BOOKKEEPING_ACCOUNT_CASH_DIFFERENCE: '3800'
   BOOKKEEPING_ACCOUNT_REFUNDS_DUE: '2000'
-  # bexio sales tax per VAT rate where several share a rate (e.g. '0=UN00'); empty: by rate.
-  BEXIO_TAX_CODES: ''

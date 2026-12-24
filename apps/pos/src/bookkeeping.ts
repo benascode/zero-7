@@ -48,9 +48,9 @@ export interface SessionEntry {
   lines: EntryLine[];
 }
 
-/** bexio reference: one per session, at most 80 characters. */
+/** Reference of the entry of a session (document number in the books), at most 80 characters. */
 export const sessionReference = (sessionId: string) => `zero7 ${sessionId}`;
-/** bexio reference of the correction of a refund that failed after it had succeeded. */
+/** Reference of the correction of a refund that failed after it had succeeded. */
 export const correctionReference = (receiptId: string) => `zero7 refund ${receiptId}`;
 
 /** A refund that Stripe reported failed after the books took it as paid back. */

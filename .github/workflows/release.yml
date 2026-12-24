@@ -12,7 +12,7 @@ on:
         description: Kubernetes target
         required: true
         type: choice
-        options: [aws, azure, gcp, openshift, onprem]
+        options: [openshift, azure, gcp, aws]
       tag:
         description: Image tag (full commit SHA of a published main build)
         required: true

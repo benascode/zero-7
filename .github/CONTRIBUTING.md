@@ -44,6 +44,6 @@ Context: commerce platform for zero-7, a children's store in Zurich. One develop
 - `packages/` – `shared` (money, VAT, GTIN), `contracts`, `messaging`, `service-kit`
 - `go/` – `zero7ctl` (deploy, compose autoscale, load test, stock import/export, secrets)
 - `dockerfiles/`, `docker-compose/` – images and the single-host deployment
-- `kubernetes/` – Kustomize: `base/`, `components/`, `overlays/{onprem,openshift,azure,gcp,aws}`
+- `kubernetes/` – Kustomize: `base/`, `components/`, `overlays/{openshift,azure,gcp,aws}`
 - `tofu/{azure,gcp,aws}` – OpenTofu (encrypted state)
 - `ci/`, `lint/` – CI and linter configuration

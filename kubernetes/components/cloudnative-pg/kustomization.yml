@@ -1,5 +1,5 @@
 # PostgreSQL in the cluster with CloudNativePG (Apache-2.0, CNCF): high availability,
-# failover, point-in-time recovery from backups in S3. For on-prem, OpenShift and clouds
+# failover, point-in-time recovery from backups in S3. For OpenShift and clusters
 # without a managed database. Requires the CloudNativePG operator (see kubernetes/README.md).
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component

@@ -2,7 +2,8 @@ import { msg } from '../translate';
 
 /**
  * Business messages the API sends in German (product capture, admin API). The app shows them
- * via tr(); listed here so the catalogs translate every one of them (checked by a test).
+ * via tr(); listed here so the catalogs translate every one of them (msg() fails the type check
+ * for a text without translations).
  */
 export const SERVER_MESSAGES = [
   msg('Kein freier eigener Strichcode gefunden'),

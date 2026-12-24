@@ -91,9 +91,6 @@ spec:
             - name: STRIPE_SECRET_KEY
               valueFrom:
                 { secretKeyRef: { name: zero7-stripe, key: STRIPE_SECRET_KEY, optional: true } }
-            # Closed sessions to bexio (ADR-0010); unset: books as CSV only.
-            - name: BEXIO_TOKEN
-              valueFrom: { secretKeyRef: { name: zero7-bexio, key: BEXIO_TOKEN, optional: true } }
           resources:
             requests:
               cpu: 100m

@@ -96,11 +96,6 @@ func Main(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args [
 	return execute(ctx, in, tty, stdout, stderr, args)
 }
 
-// Execute runs the CLI with args and no input, and returns the process exit code.
-func Execute(ctx context.Context, stdout, stderr io.Writer, args []string) int {
-	return execute(ctx, bufio.NewReader(strings.NewReader("")), false, stdout, stderr, args)
-}
-
 func execute(ctx context.Context, in *bufio.Reader, interactive bool, stdout, stderr io.Writer, args []string) int {
 	cmd := newRoot(in, interactive, stdout, stderr)
 	cmd.SetArgs(args)
@@ -170,7 +165,7 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	}
 
 	deployCmd := &cobra.Command{
-		Use:   "deploy <aws|azure|gcp|openshift|onprem|compose>",
+		Use:   "deploy <aws|azure|gcp|openshift|compose>",
 		Short: "Roll out a release: migrations first, then the apps",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -188,7 +183,7 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 
 	var gitopsOut string
 	gitopsCmd := &cobra.Command{
-		Use:   "gitops <aws|azure|gcp|openshift|onprem>",
+		Use:   "gitops <aws|azure|gcp|openshift>",
 		Short: "Write a GitOps release (Argo CD or Flux pull it): verified images, phases in rollout order",
 		Long: "Checks the image signatures and writes the rendered release, pinned to the verified digests, into\n" +
 			"--out (a checkout of the release branch, empty apart from .git). The cluster's Argo CD or Flux applies\n" +
@@ -205,7 +200,7 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	signatureFlags(gitopsCmd)
 
 	renderCmd := &cobra.Command{
-		Use:   "render <aws|azure|gcp|openshift|onprem>",
+		Use:   "render <aws|azure|gcp|openshift>",
 		Short: "Print the Kubernetes manifests of a target with the release images",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -229,7 +224,7 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	release(renderCmd)
 
 	capacityCmd := &cobra.Command{
-		Use:   "capacity <aws|azure|gcp|openshift|onprem>",
+		Use:   "capacity <aws|azure|gcp|openshift>",
 		Short: "Show the resource requests of a target to compare with a namespace quota",
 		Long: "Renders the target and adds up the requests of every workload at its autoscaler's minimum and\n" +
 			"maximum. The peak includes the extra pods of a rolling update and all jobs: a quota below it\n" +

@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: setup
-          image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+          image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
           # One psql run per service (setup.sql is idempotent); passwords only via env (never argv).
           command: ['sh', '-ec']
           args:

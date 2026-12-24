@@ -1,6 +1,6 @@
 # Deployment on Kubernetes
 
-The same manifests run on **AKS, GKE, EKS, OpenShift and on-prem** (k3s, RKE2, Talos).
+The same manifests run on **OpenShift/OKD, AKS, GKE and EKS**.
 Everything platform-specific lives in `kubernetes/overlays/<target>` and the optional
 components.
 
@@ -10,15 +10,15 @@ kubernetes/
 │                    # migration and db-setup jobs, Gateway + HTTPRoutes, HPA, PDB, NetworkPolicies
 ├── components/      # optional building blocks
 │   ├── external-secrets     # secrets from Key Vault / Secret Manager / Secrets Manager / Vault
-│   ├── cloudnative-pg       # PostgreSQL 19 in the cluster (on-prem, OpenShift)
+│   ├── cloudnative-pg       # PostgreSQL 19 in the cluster (OpenShift)
 │   ├── postgres-statefulset # PostgreSQL 19 without an operator (one instance, nightly pg_dump)
-│   ├── seaweedfs            # S3 object storage in the cluster (on-prem, Azure, OpenShift)
+│   ├── seaweedfs            # S3 object storage in the cluster (OpenShift, Azure)
 │   ├── s3-keys(-from-store) # S3 with access keys instead of an IAM role
 │   ├── db-ca-from-store     # CA certificate of managed databases
 │   ├── openshift            # Routes and SCC-friendly security contexts
 │   ├── appuio               # APPUiO Cloud on top of openshift (namespace labels, fair-use CPU requests)
 │   └── small-quota          # small namespace quotas: one pod per workload, small volumes
-└── overlays/{aws,azure,gcp,onprem,openshift}
+└── overlays/{openshift,azure,gcp,aws}
 ```
 
 ## Cluster add-ons (once per cluster)
@@ -26,7 +26,6 @@ kubernetes/
 ```bash
 helm repo add jetstack https://charts.jetstack.io
 helm repo add external-secrets https://charts.external-secrets.io
-helm repo add cnpg https://cloudnative-pg.github.io/charts
 
 # Envoy Gateway (Gateway API; brings the Gateway API CRDs), then its GatewayClass "eg"
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
@@ -51,16 +50,14 @@ helm install external-secrets external-secrets/external-secrets -n external-secr
 #  --set serviceAccount.annotations."iam\.gke\.io/gcp-service-account"=<eso_service_account>   # GCP
 #  --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"=<eso_role_arn>              # AWS
 
-# On-prem and OpenShift: PostgreSQL operator
-helm install cnpg cnpg/cloudnative-pg -n cnpg-system --create-namespace   # on-prem
-# OpenShift: CloudNativePG from OperatorHub instead (runs in openshift-operators; the
+# OpenShift: CloudNativePG from OperatorHub (runs in openshift-operators; the
 # overlay's NetworkPolicy expects it there)
 ```
 
 ### PostgreSQL without an operator
 
 Where CloudNativePG cannot be installed (e.g. a managed OpenShift without cluster rights), the
-`onprem` and `openshift` overlays can use the `postgres-statefulset` component instead: in the
+`openshift` overlay can use the `postgres-statefulset` component instead: in the
 overlay's `kustomization.yml` replace `components/cloudnative-pg` with
 `components/postgres-statefulset`, enable the `zero7-db-admin` entry of the `secretGenerator` and
 fill `db-admin.env` from `db-admin.env.example` (`zero7ctl secret`). The commerce database then
@@ -137,7 +134,7 @@ pods: the autoscalers cannot scale out and rollouts wait for room.
    from `ghcr.io/benascode/zero-7`; GitHub publishes new packages as private: set the
    GHCR packages to public once (package settings), or give the cluster a pull secret for GHCR attached
    to the ServiceAccounts.
-2. On-prem and OpenShift: copy each `*.env.example` in the overlay to `*.env` (never commit them).
+2. OpenShift: copy each `*.env.example` in the overlay to `*.env` (never commit them).
    Clouds with an SMTP password in the vault (tofu `smtp_password`): enable the component
    `external-secrets-smtp` in the overlay (without the vault entry it would stay unready).
 3. Check: `zero7ctl render <target> --tag <git-sha>`; against a namespace quota:
@@ -156,8 +153,7 @@ pods: the autoscalers cannot scale out and rollouts wait for room.
    `kubectl -n zero7 rollout status deploy/zero7-api`), then run step 5 again; it switches the Stripe payment
    method on in the shop. The same restart after rotating the keys. Demo installations set
    `PAYMENT_DEMO: 'true'` in the API ConfigMap instead.
-   Books of the till in bexio (optional): the secret `zero7-bexio` with `BEXIO_TOKEN`, then
-   `kubectl -n zero7 rollout restart deploy/zero7-pos`; the accounts are in the ConfigMap `zero7-pos`.
+   The accounts of the books export are in the ConfigMap `zero7-pos`.
 
 Scaling (HPAs, peak days) and the load test are described in
 [`docs/operations/load-and-scaling.md`](../docs/operations/load-and-scaling.md).
@@ -191,7 +187,7 @@ flux create source git zero7-release --url=ssh://git@github.com/benascode/zero-7
 ```
 
 A Git repository must not hold secrets: `zero7ctl gitops` refuses manifests with Secrets. The cloud
-overlays get them through External Secrets. On-prem and OpenShift: replace the `secretGenerator` of
+overlays get them through External Secrets. OpenShift: replace the `secretGenerator` of
 the overlay by the components `external-secrets` and `s3-keys-from-store` and add a
 ClusterSecretStore `zero7-store` for Vault or OpenBao, as the cloud overlays do with their vaults.
 
@@ -216,6 +212,6 @@ The application and the images stay the same.
 - NetworkPolicies: ingress denied by default; only ingress → apps, shop/inventory/pos → API,
   apps → database, NATS and S3.
 - One database and login per service; the db-setup job creates them idempotently.
-- Secrets never in Git: from the vault (External Secrets) or, on-prem, from local files.
+- Secrets never in Git: from the vault (External Secrets) or, on OpenShift, from local files.
 - Images are distroless or minimal, pinned by digest, scanned by Trivy in CI with SBOM and
   provenance attestations.

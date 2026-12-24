@@ -10,7 +10,6 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createEvent, type ReceiptDocument } from '@zero7/contracts';
-import { correctionReference, sessionReference } from './bookkeeping.js';
 import {
   exceedsDiscountLimit,
   refundAmount,
@@ -408,7 +407,6 @@ export class PosService {
       | 'STORE_PHONE'
       | 'STORE_EMAIL'
       | 'STRIPE_TERMINAL_LOCATION'
-      | 'BEXIO_TOKEN'
       | 'POS_PUBLIC_URL'
     >,
     @Inject(CATALOG) private readonly catalog: Catalog,
@@ -1609,13 +1607,6 @@ export class PosService {
           `INSERT INTO "refund_correction" ("receipt_id") VALUES ($1) ON CONFLICT DO NOTHING`,
           [receiptId],
         );
-        if (this.env.BEXIO_TOKEN) {
-          await tx.query(
-            `INSERT INTO "bexio_export" ("reference", "correction_id") VALUES ($1, $2)
-             ON CONFLICT DO NOTHING`,
-            [correctionReference(receiptId), receiptId],
-          );
-        }
         this.log.warn(`refund of receipt ${receiptId} failed after it had succeeded`);
       }
       return changed;
@@ -2179,14 +2170,6 @@ export class PosService {
         differenceRappen: countedCashRappen - expected,
       };
       await this.journal(tx, 'session-closed', { ...report, staffId });
-      // The closing goes to bexio in the background (bookkeeping.service.ts).
-      if (this.env.BEXIO_TOKEN) {
-        await tx.query(
-          `INSERT INTO "bexio_export" ("reference", "session_id") VALUES ($1, $2)
-           ON CONFLICT DO NOTHING`,
-          [sessionReference(sessionId.toLowerCase()), sessionId],
-        );
-      }
       return report;
     });
   }

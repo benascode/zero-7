@@ -23,6 +23,7 @@ var Paths = []string{
 	"docker-compose/Caddyfile",
 	"docker-compose/nats.conf",
 	"docker-compose/.env.example",
+	"docker-compose/zero7-autoscale.service",
 	"kubernetes/base/db/setup.sql",
 }
 

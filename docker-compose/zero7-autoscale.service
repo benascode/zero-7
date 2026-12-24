@@ -1,6 +1,7 @@
 # Autoscaler of the compose stack (zero7ctl compose autoscale).
 #
-# Install on the host, with the repository checked out under /opt/zero-7:
+# Install on a Linux host with the stack under /opt/zero-7 (a repository checkout, or a release:
+# `zero7ctl --root /opt/zero-7 compose setup` as the deploy user zero7):
 #   sudo install -m 0644 docker-compose/zero7-autoscale.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now zero7-autoscale
 # Logs: journalctl -u zero7-autoscale

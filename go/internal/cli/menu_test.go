@@ -25,7 +25,7 @@ func TestMenu(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	var out, errOut bytes.Buffer
-	in := bufio.NewReader(strings.NewReader("42\n\n6\n0\n"))
+	in := bufio.NewReader(strings.NewReader("42\n\n7\n0\n"))
 	if code := runMenu(context.Background(), in, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}

@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Catalog } from './catalog.js';
 import type { Env } from './env.js';
 import { migrations } from './migrations.js';
-import { Bexio } from './bexio.js';
 import { swissDate } from './bookkeeping.js';
 import { BookkeepingService } from './bookkeeping.service.js';
 import { PosService } from './pos.service.js';
@@ -158,65 +157,6 @@ function fakeStripe() {
   return { api: api as unknown as StripeApi, intents, refunds };
 }
 
-/** bexio API as far as the closing needs it (accounts, sales taxes, manual entries). */
-function fakeBexio() {
-  const accounts = new Map([
-    ['1000', 10],
-    ['1090', 19],
-    ['3200', 32],
-    ['3800', 38],
-    ['2000', 20],
-  ]);
-  const failing = { lookup: false };
-  const posted: unknown[] = [];
-  const json = (body: unknown, status = 200) =>
-    Promise.resolve(new Response(JSON.stringify(body), { status }));
-  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    const offset = Number(url.searchParams.get('offset') ?? 0);
-    if (url.pathname === '/2.0/accounts') {
-      return json(
-        offset > 0
-          ? []
-          : [...accounts].map(([no, id]) => ({ id, account_no: no, is_active: true })),
-      );
-    }
-    if (url.pathname === '/3.0/taxes') {
-      return json(
-        offset > 0
-          ? []
-          : [
-              { id: 81, value: 8.1, is_active: true },
-              { id: 26, value: 2.6, is_active: true },
-            ],
-      );
-    }
-    if (url.pathname === '/3.0/accounting/manual_entries' && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body)) as { reference_nr: string };
-      posted.push(body);
-      return json({ id: posted.length, ...body }, 201);
-    }
-    if (url.pathname === '/3.0/accounting/manual_entries') {
-      if (failing.lookup) return json({ error_code: 401, message: 'Unauthorized' }, 401);
-      return json(
-        offset > 0
-          ? []
-          : posted.map((p, i) => ({
-              id: i + 1,
-              reference_nr: (p as { reference_nr: string }).reference_nr,
-            })),
-      );
-    }
-    return json({ error_code: 404, message: 'Page not found' }, 404);
-  }) as typeof fetch;
-  return {
-    client: new Bexio('test-token-0123456789', 'https://bexio.example', fetchImpl),
-    accounts,
-    posted,
-    failing,
-  };
-}
-
 const ACCOUNTS = {
   BOOKKEEPING_ACCOUNT_CASH: '1000',
   BOOKKEEPING_ACCOUNT_CARD: '1090',
@@ -228,7 +168,6 @@ const ACCOUNTS = {
 };
 
 describe.skipIf(!url)('pos service (PostgreSQL)', () => {
-  const bexio = fakeBexio();
   const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
   const db = pgDb(pool);
   const env = {
@@ -259,7 +198,12 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       '0004-receipt-copies',
       '0005-card-payments',
       '0006-bexio-export',
+      '0007-drop-bexio-export',
     ]);
+    const [queue] = (await db.transaction((tx) =>
+      tx.query(`SELECT to_regclass('bexio_export') AS "table"`),
+    )) as { table: string | null }[];
+    expect(queue?.table).toBeNull();
     central = (
       await pos.createRegister({ name: 'Zentrale Kasse', cashDrawer: true, location: 'shop' })
     ).id;
@@ -373,10 +317,10 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       pos.createReceipt({ ...input, id: randomUUID() }, 'user-1', creds, central),
     ).rejects.toThrow('session is closed');
 
-    // Books: the closing as one compound entry, as CSV and to bexio once.
-    const books = new BookkeepingService(db, { ...env, ...ACCOUNTS }, bexio.client);
+    // Books: the closing as one compound entry, as CSV of the day and of a period.
+    const books = new BookkeepingService(db, { ...env, ...ACCOUNTS });
     const day = swissDate(new Date(report.closedAt));
-    expect(await books.day(day)).toContainEqual(
+    expect(await books.entries(day, day)).toContainEqual(
       expect.objectContaining({
         kind: 'session',
         id: sessionId,
@@ -384,63 +328,22 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
         amountRappen: 8975,
       }),
     );
-    const csv = await books.dayCsv(day);
+    const csv = await books.csv(day, day);
     expect(csv).toContain(`${day};zero7 ${sessionId};1000;;70.00;;`);
     expect(csv).toContain(`;;3200;49.94;8.1;`);
-    bexio.accounts.delete('3800');
-    await books.queue('session', sessionId);
-    await books.sweep();
-    expect((await books.day(day)).find((d) => d.id === sessionId)?.bexio).toMatchObject({
-      status: 'failed',
-      error: 'account 3800 not in bexio',
-    });
-    bexio.accounts.set('3800', 38);
-    await books.queue('session', sessionId);
-    await books.sweep();
-    await books.sweep();
-    expect(bexio.posted).toHaveLength(1);
-    const posted = bexio.posted[0] as {
-      type: string;
-      reference_nr: string;
-      entries: Record<string, number>[];
-    };
-    expect(posted).toMatchObject({
-      type: 'manual_compound_entry',
-      reference_nr: `zero7 ${sessionId}`,
-    });
-    expect(posted.entries).toContainEqual(
-      expect.objectContaining({ debit_account_id: 10, amount: 70 }),
-    );
-    expect(posted.entries).toContainEqual(
-      expect.objectContaining({
-        credit_account_id: 32,
-        tax_id: 81,
-        tax_account_id: 32,
-        amount: 49.94,
-      }),
-    );
-    const side = (debit: boolean) =>
-      posted.entries
-        .filter((e) => 'debit_account_id' in e === debit)
-        .reduce((sum, e) => sum + (e.amount ?? 0), 0);
-    expect(side(true)).toBeCloseTo(side(false), 2);
-    expect((await books.day(day)).find((d) => d.id === sessionId)?.bexio?.status).toBe('booked');
-    // A lost answer: the entry is found by its reference, not booked a second time.
-    await pool.query(
-      `UPDATE "bexio_export" SET "status" = 'sending', "updated_at" = now() - interval '1 hour'`,
-    );
-    // bexio cannot be asked (token expired): the entry stays "sending", nothing is resent.
-    bexio.failing.lookup = true;
-    await books.sweep();
-    expect((await books.day(day)).find((d) => d.id === sessionId)?.bexio?.status).toBe('sending');
-    bexio.failing.lookup = false;
-    // Looked at again after the next interval only.
-    await books.sweep();
-    expect((await books.day(day)).find((d) => d.id === sessionId)?.bexio?.status).toBe('sending');
-    await pool.query(`UPDATE "bexio_export" SET "updated_at" = now() - interval '1 hour'`);
-    await books.sweep();
-    expect(bexio.posted).toHaveLength(1);
-    expect((await books.day(day)).find((d) => d.id === sessionId)?.bexio?.status).toBe('booked');
+    // Debit and credit of the entry match.
+    const lines = csv
+      .trim()
+      .split('\r\n')
+      .slice(1)
+      .map((r) => r.split(';'))
+      .filter(([, reference]) => reference === `zero7 ${sessionId}`)
+      .map(([, , debit, credit, amount]) => ({ debit, credit, rappen: Number(amount) * 100 }));
+    const sum = (rows: typeof lines) => Math.round(rows.reduce((s, r) => s + r.rappen, 0));
+    expect(sum(lines.filter((l) => l.debit))).toBe(sum(lines.filter((l) => l.credit)));
+    const before = swissDate(new Date(Date.parse(day) - 86_400_000));
+    expect(await books.csv(before, day)).toContain(`${day};zero7 ${sessionId};1000;;70.00;;`);
+    expect(await books.csv(before, before)).not.toContain(sessionId);
   });
 
   it('refuses cash at a mobile register and unknown variants', async () => {
@@ -952,12 +855,12 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
     });
     expect(doc?.document.refund).toBe('failed');
     // The books took the refund as paid back: a correcting entry, once.
-    const books = new BookkeepingService(db, { ...env, ...ACCOUNTS }, null);
+    const books = new BookkeepingService(db, { ...env, ...ACCOUNTS });
     const today = swissDate(new Date());
-    expect(await books.day(today)).toContainEqual(
+    expect(await books.entries(today, today)).toContainEqual(
       expect.objectContaining({ kind: 'correction', id: refund.id, amountRappen: 1990 }),
     );
-    expect(await books.dayCsv(today)).toContain(`zero7 refund ${refund.id};1090;;19.90;;`);
+    expect(await books.csv(today, today)).toContain(`zero7 refund ${refund.id};1090;;19.90;;`);
     await twintPos.sweepPayments(new Date(Date.now() + 14 * 3600_000));
     expect(
       (await pool.query(`SELECT 1 FROM "refund_correction" WHERE "receipt_id" = $1`, [refund.id]))

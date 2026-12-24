@@ -1,6 +1,6 @@
 # ADR-0010: Books of the till in bexio
 
-- Status: accepted
+- Status: superseded by [ADR-0012](0012-books-of-the-till-as-neutral-csv.md)
 - Date: 2026-12-22
 
 ## Context

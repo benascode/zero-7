@@ -162,6 +162,12 @@ test('store management creates registers and pairs a device that sells', async (
   // Both sales of this run were taken back: the entries themselves are covered by the
   // pos integration test.
   expect(csv).toContain('Datum;Referenz;Soll;Haben;Betrag;MWST;Text');
+  // The period (default: this month up to today) downloads as one file.
+  const [period] = await Promise.all([
+    manager.waitForEvent('download'),
+    books.getByRole('link', { name: 'Zeitraum als CSV herunterladen' }).click(),
+  ]);
+  expect(period.suggestedFilename()).toMatch(/^kasse-[\d_-]+\.csv$/);
   expect([...csp, ...deviceCsp]).toEqual([]);
   await Promise.all([managerContext.close(), deviceContext.close()]);
 });

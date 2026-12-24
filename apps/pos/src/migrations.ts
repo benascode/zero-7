@@ -193,5 +193,10 @@ export function migrations(schema: string): Migration[] {
           WHERE "status" IN ('pending', 'sending')`,
       ],
     },
+    {
+      id: '0007-drop-bexio-export',
+      // The books are a product-neutral CSV export now (ADR-0012); the queue to bexio goes.
+      up: [`DROP TABLE IF EXISTS "bexio_export"`],
+    },
   ];
 }

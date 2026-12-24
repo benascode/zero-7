@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: 26.15.0
+  NODE_VERSION: 26.15.1
   PNPM_VERSION: 12.30.1
   # No telemetry to third parties
   TURBO_TELEMETRY_DISABLED: '1'
@@ -27,14 +27,14 @@ env:
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   GOLANGCI_IMAGE: golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
-  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
   # Same version as zero7ctl (go/internal/deploy/verify.go), which checks the signatures.
   COSIGN_IMAGE: ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
-  TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.13.11@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.13.13@sha256:d81dd6c4c57a513130c322e491ee88aa0524ff210e84a0b2f117f36f789bcf5a
   ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   # Same version as @playwright/test in apps/e2e (browsers and test runner must match).
   PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
-  NATS_IMAGE: nats:2.15.3-scratch@sha256:cf783105b65fd68ed9c40fdae8f624f97177c1fc1b705b4939eb25f27df22019
+  NATS_IMAGE: nats:2.15.4-scratch@sha256:0991889c3f87631b510ecdf0cd0a93cc119bd4107c07f992419a1bd9349c6f7f
   GOVULNCHECK_VERSION: v1.11.0
   # zero7ctl render runs kubectl kustomize; pinned with its checksum
   KUBECTL_VERSION: v1.37.4
@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
         env:
           POSTGRES_DB: zero7
           POSTGRES_USER: zero7
@@ -199,7 +199,7 @@ jobs:
           done
       - name: Render and validate
         run: |
-          for target in aws azure gcp openshift onprem; do
+          for target in aws azure gcp openshift; do
             echo "== $target"
             "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" > "$RUNNER_TEMP/$target.yml"
             docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
@@ -223,47 +223,45 @@ jobs:
                 -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
                 -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
           done
-      # The documented switch (kubernetes/README.md) of on-prem and OpenShift to the component.
-      - name: On-prem and OpenShift with the PostgreSQL StatefulSet
+      # The documented switch (kubernetes/README.md) of OpenShift to the component.
+      - name: OpenShift with the PostgreSQL StatefulSet
         shell: bash # with pipefail: a failed render fails the step
         run: |
           variant="$RUNNER_TEMP/variant"
           mkdir -p "$variant"
           cp -r kubernetes "$variant/"
-          for target in onprem openshift; do
-            echo "== $target"
-            sed -i \
-              -e '\#^  - ../../components/cloudnative-pg$#d' \
-              -e 's#^  \# - ../../components/postgres-statefulset$#  - ../../components/postgres-statefulset#' \
-              -e 's#^  \# - name: zero7-db-admin$#  - name: zero7-db-admin#' \
-              -e 's#^  \#   \(namespace\|envs\|options\):#    \1:#' \
-              "$variant/kubernetes/overlays/$target/kustomization.yml"
-            "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" --root "$variant" |
-              tee "$RUNNER_TEMP/variant-$target.yml" |
-              docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
-                -strict -summary -kubernetes-version 1.37.4 \
-                -schema-location default \
-                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-                -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
-            # "<kind> <name>" per document: the switch must yield the secret and the StatefulSet.
-            awk '/^---$/ { print k, n; k = n = ""; m = 0; next }
-              /^kind: / { k = $2 } /^metadata:/ { m = 1; ind = ""; next }
-              m && ind == "" { match($0, /^ +/); ind = substr($0, 1, RLENGTH) }
-              m && index($0, ind "name: ") == 1 { n = $2; m = 0 } /^[a-z]/ { m = 0 }
-              END { print k, n }' "$RUNNER_TEMP/variant-$target.yml" > "$RUNNER_TEMP/objects-$target.txt"
-            for want in '^Secret zero7-db-admin$' '^StatefulSet zero7-db$' '^CronJob zero7-db-backup$'; do
-              if ! grep -q "$want" "$RUNNER_TEMP/objects-$target.txt"; then
-                echo "::error::$target lacks $want"
-                exit 1
-              fi
-            done
-            if grep -q '^Cluster ' "$RUNNER_TEMP/objects-$target.txt"; then
-              echo "::error::$target still renders the CloudNativePG cluster"
+          target=openshift
+          sed -i \
+            -e '\#^  - ../../components/cloudnative-pg$#d' \
+            -e 's#^  \# - ../../components/postgres-statefulset$#  - ../../components/postgres-statefulset#' \
+            -e 's#^  \# - name: zero7-db-admin$#  - name: zero7-db-admin#' \
+            -e 's#^  \#   \(namespace\|envs\|options\):#    \1:#' \
+            "$variant/kubernetes/overlays/$target/kustomization.yml"
+          "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" --root "$variant" |
+            tee "$RUNNER_TEMP/variant-$target.yml" |
+            docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
+              -strict -summary -kubernetes-version 1.37.4 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          # "<kind> <name>" per document: the switch must yield the secret and the StatefulSet.
+          awk '/^---$/ { print k, n; k = n = ""; m = 0; next }
+            /^kind: / { k = $2 } /^metadata:/ { m = 1; ind = ""; next }
+            m && ind == "" { match($0, /^ +/); ind = substr($0, 1, RLENGTH) }
+            m && index($0, ind "name: ") == 1 { n = $2; m = 0 } /^[a-z]/ { m = 0 }
+            END { print k, n }' "$RUNNER_TEMP/variant-$target.yml" > "$RUNNER_TEMP/objects-$target.txt"
+          for want in '^Secret zero7-db-admin$' '^StatefulSet zero7-db$' '^CronJob zero7-db-backup$'; do
+            if ! grep -q "$want" "$RUNNER_TEMP/objects-$target.txt"; then
+              echo "::error::$target lacks $want"
               exit 1
             fi
           done
-      # GitOps releases (release.yml) of the cloud targets; on-prem and OpenShift need
-      # External Secrets for GitOps and are refused with their local settings files.
+          if grep -q '^Cluster ' "$RUNNER_TEMP/objects-$target.txt"; then
+            echo "::error::$target still renders the CloudNativePG cluster"
+            exit 1
+          fi
+      # GitOps releases (release.yml) of the cloud targets; OpenShift needs
+      # External Secrets for GitOps and is refused with its local settings files.
       - name: GitOps releases
         shell: bash # with pipefail: a failed render fails the step
         run: |
@@ -281,13 +279,13 @@ jobs:
                 -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
                 -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
           done
-          if "$RUNNER_TEMP/zero7ctl" gitops onprem --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
-            --out "$RUNNER_TEMP/gitops-onprem" 2> "$RUNNER_TEMP/gitops-onprem.err"; then
+          if "$RUNNER_TEMP/zero7ctl" gitops openshift --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
+            --out "$RUNNER_TEMP/gitops-openshift" 2> "$RUNNER_TEMP/gitops-openshift.err"; then
             echo "::error::GitOps release with Secrets was not refused"
             exit 1
           fi
           # Refused for the right reason: the Secrets of the local settings files.
-          grep -q "must not hold secrets" "$RUNNER_TEMP/gitops-onprem.err"
+          grep -q "must not hold secrets" "$RUNNER_TEMP/gitops-openshift.err"
       - name: tofu fmt and validate
         run: |
           docker run --rm -v "$PWD/tofu:/tofu" -w /tofu "$TOFU_IMAGE" fmt -check -recursive

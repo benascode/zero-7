@@ -36,13 +36,13 @@ func (f *fakeRunner) Run(_ context.Context, c Cmd) ([]byte, error) {
 }
 
 func TestParseTarget(t *testing.T) {
-	for _, in := range []string{"aws", "Azure", " gcp ", "openshift", "onprem", "compose"} {
+	for _, in := range []string{"aws", "Azure", " gcp ", "openshift", "compose"} {
 		if _, err := ParseTarget(in); err != nil {
 			t.Errorf("ParseTarget(%q): %v", in, err)
 		}
 	}
-	if _, err := ParseTarget("heroku"); err == nil {
-		t.Error("ParseTarget(heroku): want error")
+	if _, err := ParseTarget("onprem"); err == nil {
+		t.Error("ParseTarget(onprem): want error")
 	}
 	if Compose.IsKubernetes() || !OpenShift.IsKubernetes() {
 		t.Error("IsKubernetes")
@@ -112,12 +112,12 @@ func TestRenderWrapsOverlayAndLeavesRepoUntouched(t *testing.T) {
 
 func TestRenderRejectsSymlinksAndCompose(t *testing.T) {
 	k8s := t.TempDir()
-	writeFile(t, filepath.Join(k8s, "overlays", "onprem", "kustomization.yml"), "resources: []\n")
-	if err := os.Symlink("/etc/passwd", filepath.Join(k8s, "overlays", "onprem", "secrets.env")); err != nil {
+	writeFile(t, filepath.Join(k8s, "overlays", "openshift", "kustomization.yml"), "resources: []\n")
+	if err := os.Symlink("/etc/passwd", filepath.Join(k8s, "overlays", "openshift", "secrets.env")); err != nil {
 		t.Skip("symlinks unsupported:", err)
 	}
 	run := runnerFunc(func(Cmd) ([]byte, error) { return nil, nil })
-	if _, err := Render(context.Background(), run, k8s, OnPrem, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl"); err == nil {
+	if _, err := Render(context.Background(), run, k8s, OpenShift, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl"); err == nil {
 		t.Error("want symlink error")
 	}
 	if _, err := Render(context.Background(), run, k8s, Compose, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl"); err == nil {

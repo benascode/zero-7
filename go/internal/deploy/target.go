@@ -13,7 +13,6 @@ type Target string
 
 // Supported targets.
 const (
-	OnPrem    Target = "onprem"
 	AWS       Target = "aws"
 	Azure     Target = "azure"
 	GCP       Target = "gcp"
@@ -22,7 +21,7 @@ const (
 )
 
 // Targets lists every supported target in a stable order.
-var Targets = []Target{AWS, Azure, GCP, OpenShift, OnPrem, Compose}
+var Targets = []Target{AWS, Azure, GCP, OpenShift, Compose}
 
 // Images are the container images built by CI, named as in the Kustomize base.
 var Images = []string{"zero7-api", "zero7-shop", "zero7-pos-app", "zero7-inventory", "zero7-notification", "zero7-pos"}

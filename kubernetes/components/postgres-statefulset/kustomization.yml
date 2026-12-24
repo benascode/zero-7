@@ -1,4 +1,4 @@
-# PostgreSQL as a plain StatefulSet: one instance, no operator. For on-prem and OpenShift
+# PostgreSQL as a plain StatefulSet: one instance, no operator. For OpenShift
 # clusters where CloudNativePG cannot be installed (e.g. a managed OpenShift without cluster
 # rights); use it instead of the cloudnative-pg component. Trade-offs: no failover and no
 # point-in-time recovery, nightly pg_dump backups instead (backup.yml).

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Build from the repository root: docker build -f dockerfiles/pos-app.Dockerfile .
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 # pnpm from npm (Node 26 no longer ships corepack); version = packageManager in package.json
 RUN npm install --global --no-audit --no-fund pnpm@12.30.1

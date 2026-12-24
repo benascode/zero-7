@@ -5,12 +5,11 @@ managed database, object storage, a secret vault and the identities between them
 application is rolled out the same way everywhere with `zero7ctl deploy <target>`
 (see [`kubernetes/README.md`](../kubernetes/README.md)).
 
-| Stack        | Cluster            | Database                 | Object storage            | Secrets                     | Region            |
-| ------------ | ------------------ | ------------------------ | ------------------------- | --------------------------- | ----------------- |
-| `tofu/azure` | AKS                | PostgreSQL Flexible      | SeaweedFS in the cluster¹ | Key Vault                   | Switzerland North |
-| `tofu/gcp`   | GKE Autopilot      | Cloud SQL                | Cloud Storage (HMAC)      | Secret Manager              | europe-west6      |
-| `tofu/aws`   | EKS Auto Mode      | RDS                      | S3 (IRSA, no static keys) | Secrets Manager             | eu-central-2      |
-| On-prem      | k3s / RKE2 / Talos | CloudNativePG in cluster | SeaweedFS in the cluster  | local file or Vault/OpenBao | own data centre   |
+| Stack        | Cluster       | Database            | Object storage            | Secrets         | Region            |
+| ------------ | ------------- | ------------------- | ------------------------- | --------------- | ----------------- |
+| `tofu/azure` | AKS           | PostgreSQL Flexible | SeaweedFS in the cluster¹ | Key Vault       | Switzerland North |
+| `tofu/gcp`   | GKE Autopilot | Cloud SQL           | Cloud Storage (HMAC)      | Secret Manager  | europe-west6      |
+| `tofu/aws`   | EKS Auto Mode | RDS                 | S3 (IRSA, no static keys) | Secrets Manager | eu-central-2      |
 
 ¹ Azure Blob does not speak S3. SeaweedFS (Apache-2.0) in the cluster keeps the app portable.
 
@@ -64,10 +63,10 @@ settings keeps the state. Always read the plan first:
   take a `pg_dump`, create the new stack and restore the data into it before switching (a dump also
   moves the data from the old PostgreSQL 16 to 18; an RDS snapshot would keep 16).
 
-## On-prem
+## OpenShift / OKD
 
-No OpenTofu needed. Provide a Kubernetes cluster (for example k3s on three servers) and continue
-with [`kubernetes/README.md`](../kubernetes/README.md). Set up CloudNativePG backups to an external
+No OpenTofu needed: the cluster exists. Continue with
+[`kubernetes/README.md`](../kubernetes/README.md). Set up CloudNativePG backups to an external
 S3 target (see `kubernetes/components/cloudnative-pg/cluster.yml`).
 
 ## Security checks

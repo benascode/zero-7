@@ -104,6 +104,14 @@ func runUpdate(ctx context.Context, o *options, stdout, stderr io.Writer) error 
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
 	}
+	if err := checkWritable(filepath.Dir(exe)); err != nil {
+		hint := fmt.Sprintf("install %s with the install command of the README instead, downloading %s/%s/%s",
+			tag, downloadBase, tag, assetName(runtime.GOOS, runtime.GOARCH))
+		if !o.upd.noStack {
+			hint += ", then run the same zero7ctl compose up as before to move the stack to it"
+		}
+		return fmt.Errorf("cannot replace %s: %w\n%s", exe, err, hint)
+	}
 	dir, err := os.MkdirTemp("", "zero7ctl-update-*")
 	if err != nil {
 		return err
@@ -279,6 +287,16 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// checkWritable reports early whether a new program can be put into dir, so an install in a
+// folder of root (/usr/local/bin) fails before the download and with a hint.
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".zero7ctl-write-check-*")
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
 // replaceExecutable puts src in place of exe. The copy is written next to exe first, so the
