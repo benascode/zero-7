@@ -102,6 +102,18 @@ export function ReceiptPaper({ receipt: r }: { receipt: ReceiptDocument }) {
         </span>
         <span>{money(Math.abs(r.payableRappen))}</span>
       </p>
+      {r.tenderedRappen !== undefined && (
+        <>
+          <p className={row}>
+            <span>{t('Bar erhalten')}</span>
+            <span>{money(r.tenderedRappen)}</span>
+          </p>
+          <p className={row}>
+            <span>{t('Rückgeld')}</span>
+            <span>{money(r.changeRappen ?? 0)}</span>
+          </p>
+        </>
+      )}
       {r.card && <p>{cardLine(r.card)}</p>}
       {r.card && (r.card.application || r.card.aid) && <p>{emvLine(r.card)}</p>}
       {r.vat.length > 0 && (

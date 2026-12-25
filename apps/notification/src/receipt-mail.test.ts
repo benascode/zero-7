@@ -62,6 +62,14 @@ describe('receipt mail', () => {
     }
     // 11:00 in Zurich (UTC+1 in December).
     expect(mail.text).toMatch(/11:00/);
+    expect(mail.text).not.toContain('Bar erhalten');
+    const cash = receiptMail({
+      to: 'kunde@example.com',
+      locale: 'de',
+      receipt: { ...receipt, tenderedRappen: 10000, changeRappen: 10000 - receipt.payableRappen },
+    }).text;
+    expect(cash).toContain('Bar erhalten');
+    expect(cash).toContain('Rückgeld');
     expect(receiptMail({ to: 'a@example.com', locale: 'fr', receipt }).subject).toBe(
       'Ticket 2026-000001 – zero-7 GmbH',
     );

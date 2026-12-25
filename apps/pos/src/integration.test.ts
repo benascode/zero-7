@@ -200,6 +200,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       '0006-bexio-export',
       '0007-drop-bexio-export',
       '0008-device-unpaired',
+      '0009-cash-tendered',
     ]);
     const [queue] = (await db.transaction((tx) =>
       tx.query(`SELECT to_regclass('bexio_export') AS "table"`),
@@ -230,6 +231,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       sessionId,
       payment: 'cash' as const,
       expectedTotalRappen: 6984,
+      tenderedRappen: 10000,
       lines: [
         { variantId: '12', quantity: 1 },
         { variantId: '30', quantity: 1 },
@@ -241,6 +243,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       totalRappen: 6984,
       payableRappen: 6985,
       roundingRappen: 1,
+      tenderedRappen: 10000,
       lines: [
         { variantId: '12', quantity: 2, unitPriceRappen: 2497 },
         { variantId: '30', quantity: 1 },
@@ -264,6 +267,21 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
     await expect(
       pos.createReceipt({ ...input, expectedTotalRappen: 599 }, 'user-1', creds, central),
     ).rejects.toThrow('receipt id already used');
+    // Cash handed over: at least the amount due, at most CHF 1000 more, cash only.
+    for (const [tenderedRappen, payment, error] of [
+      [6980, 'cash', 'less than the amount due'],
+      [6985 + 100_001, 'cash', 'too much'],
+      [10000, 'card', 'only cash is handed over'],
+    ] as const) {
+      await expect(
+        pos.createReceipt(
+          { ...input, id: randomUUID(), payment, tenderedRappen },
+          'user-1',
+          creds,
+          central,
+        ),
+      ).rejects.toThrow(error);
+    }
     // A price change between scanning and paying fails the sale.
     await expect(
       pos.createReceipt(
@@ -278,6 +296,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
         ...input,
         id: randomUUID(),
         payment: 'card',
+        tenderedRappen: undefined,
         expectedTotalRappen: 1990,
         lines: [{ variantId: '30', quantity: 1 }],
       },
@@ -431,7 +450,11 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
   it('pairs a device once per code and refuses registers of other devices', async () => {
     const { code } = await pos.createPairing(mobile, 'manager');
     expect(code).toMatch(/^[A-HJKMNP-Z2-9]{10}$/);
-    const { register, token } = await pos.pairDevice(code.toLowerCase(), 'user-1');
+    // Pasted with the whole note of the store management, in lower case.
+    const { register, token } = await pos.pairDevice(
+      `Code für «Mobil», gültig bis 14:35 Uhr\n${code.toLowerCase()}\nAuf dem neuen Gerät anmelden`,
+      'user-1',
+    );
     expect(register).toMatchObject({ id: mobile, paired: true });
     expect((await pos.deviceRegister(token))?.id).toBe(mobile);
     expect(await pos.deviceRegister('other-token')).toBeNull();

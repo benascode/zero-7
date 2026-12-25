@@ -38,15 +38,8 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// DryRunner skips every command except rendering; the callers already log each command.
-type DryRunner struct {
-	Real Runner
-}
+// DryRunner skips every command; the callers already log each command.
+type DryRunner struct{}
 
 // Run implements Runner.
-func (r DryRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
-	if len(c.Args) > 0 && c.Args[0] == "kustomize" {
-		return r.Real.Run(ctx, c)
-	}
-	return nil, nil
-}
+func (DryRunner) Run(context.Context, Cmd) ([]byte, error) { return nil, nil }

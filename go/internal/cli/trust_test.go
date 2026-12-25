@@ -118,10 +118,14 @@ func TestTrustAddsTheLocalCAForTheUser(t *testing.T) {
 		t.Fatalf("exit %d: %s (%v)", code, out, err)
 	}
 
-	// Caddy made a new CA: the old one is taken back first.
+	// Caddy made a new CA: on Linux the note to remove the old one, then the new file.
 	rec.ca = testCA(t)
-	if _, errOut, code := run(t, "compose", "trust"); code == 0 || !strings.Contains(errOut, "--remove first") {
-		t.Fatalf("exit %d: %s", code, errOut)
+	out, errOut, code := run(t, "compose", "trust")
+	if code != 0 || !strings.Contains(out, "replacing the old one") || !strings.Contains(out, "remove the authority with SHA-1 "+sum) {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(rec.ca) {
+		t.Error("new CA not written")
 	}
 }
 
@@ -171,6 +175,43 @@ func TestTrustRefusesWhatIsNotTheStacksCA(t *testing.T) {
 		if c.Name == "certutil" {
 			t.Errorf("trusted: %v", c)
 		}
+	}
+}
+
+// A new stack (new caddy volume) has a new CA: trust replaces its old one.
+func TestTrustReplacesTheOldCAOfTheStack(t *testing.T) {
+	home := fakeRelease(t)
+	fakeStream(t)
+	if _, errOut, code := run(t, "compose", "init", "-y"); code != 0 {
+		t.Fatal(errOut)
+	}
+	stubTrust(t)
+	trustGOOS = "darwin"
+	rec := &caRunner{ca: testCA(t)}
+	runner = func(io.Writer) deploy.Runner { return rec }
+	if _, errOut, code := run(t, "compose", "trust"); code != 0 {
+		t.Fatal(errOut)
+	}
+	_, oldSum, _ := parseCA(rec.ca)
+	rec.ca, rec.calls = testCA(t), nil
+	out, errOut, code := run(t, "compose", "trust")
+	if code != 0 || !strings.Contains(out, "replacing the old one") {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	var steps []string
+	for _, c := range rec.calls {
+		if c.Name == "security" {
+			steps = append(steps, c.Args[0])
+			if c.Args[0] == "delete-certificate" && !slices.Contains(c.Args, oldSum) {
+				t.Errorf("removed another certificate: %v", c.Args)
+			}
+		}
+	}
+	if !slices.Equal(steps, []string{"delete-certificate", "add-trusted-cert"}) {
+		t.Errorf("keychain steps %v", steps)
+	}
+	if got, _ := os.ReadFile(filepath.Join(home, "docker-compose", caFile)); string(got) != string(rec.ca) {
+		t.Error("CA file not replaced")
 	}
 }
 

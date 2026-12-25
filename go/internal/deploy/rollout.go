@@ -94,27 +94,45 @@ func Split(manifests []byte) (Phases, error) {
 	return p, nil
 }
 
-// Kubernetes rolls out rendered manifests with kubectl (or oc).
+// Cluster is what a rollout needs from the cluster (kube.Client; tests fake it).
+type Cluster interface {
+	Apply(ctx context.Context, manifests []byte) error
+	DeleteJobs(ctx context.Context, ns, selector string, timeout time.Duration) error
+	WaitJobs(ctx context.Context, ns, selector string, timeout time.Duration) error
+	WaitDeployments(ctx context.Context, ns, selector string, timeout time.Duration) error
+	WaitStatefulSet(ctx context.Context, ns, name string, timeout time.Duration) error
+	Secret(ctx context.Context, ns, name string) (map[string][]byte, bool, error)
+}
+
+// DryCluster changes nothing: a dry run prints the steps of the rollout only.
+type DryCluster struct{}
+
+// Apply implements Cluster.
+func (DryCluster) Apply(context.Context, []byte) error { return nil }
+
+// DeleteJobs implements Cluster.
+func (DryCluster) DeleteJobs(context.Context, string, string, time.Duration) error { return nil }
+
+// WaitJobs implements Cluster.
+func (DryCluster) WaitJobs(context.Context, string, string, time.Duration) error { return nil }
+
+// WaitDeployments implements Cluster.
+func (DryCluster) WaitDeployments(context.Context, string, string, time.Duration) error { return nil }
+
+// WaitStatefulSet implements Cluster.
+func (DryCluster) WaitStatefulSet(context.Context, string, string, time.Duration) error { return nil }
+
+// Secret implements Cluster: no secret exists in a dry run.
+func (DryCluster) Secret(context.Context, string, string) (map[string][]byte, bool, error) {
+	return nil, false, nil
+}
+
+// Kubernetes rolls out rendered manifests with the built-in client.
 type Kubernetes struct {
-	Run              Runner
-	Kubectl          string
-	Context          string // kubeconfig context; empty = current
+	Cluster          Cluster
 	MigrationTimeout time.Duration
 	RolloutTimeout   time.Duration
 	Log              io.Writer
-}
-
-func (k Kubernetes) kubectl(ctx context.Context, stdin []byte, args ...string) error {
-	if k.Context != "" {
-		args = append([]string{"--context", k.Context}, args...)
-	}
-	c := Cmd{Name: k.Kubectl, Args: args, Stdin: stdin}
-	fmt.Fprintf(k.Log, "-> %s\n", c)
-	out, err := k.Run.Run(ctx, c)
-	if len(out) > 0 {
-		_, _ = k.Log.Write(out)
-	}
-	return err
 }
 
 // NATSTLSSecret holds the private CA and the server certificate of the event bus.
@@ -138,11 +156,7 @@ var dbHosts = []string{"zero7-db", "zero7-db.zero7.svc", "zero7-db.zero7.svc.clu
 // and CA (NATSTLSAnnotation, DBTLSAnnotation). The secret is read without logging: it
 // holds the private key.
 func (k Kubernetes) ensureTLS(ctx context.Context, name string, hosts []string, now time.Time) (string, error) {
-	args := []string{"-n", Namespace, "get", "secret", name, "-o", "json", "--ignore-not-found"}
-	if k.Context != "" {
-		args = append([]string{"--context", k.Context}, args...)
-	}
-	out, err := k.Run.Run(ctx, Cmd{Name: k.Kubectl, Args: args})
+	current, existed, err := k.Cluster.Secret(ctx, Namespace, name)
 	if err != nil {
 		return "", err
 	}
@@ -151,16 +165,9 @@ func (k Kubernetes) ensureTLS(ctx context.Context, name string, hosts []string, 
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	existed := len(bytes.TrimSpace(out)) > 0
 	if existed {
-		var secret struct {
-			Data map[string][]byte `json:"data"`
-		}
-		if err := json.Unmarshal(out, &secret); err != nil {
-			return "", fmt.Errorf("secret %s: %w", name, err)
-		}
 		for key, file := range map[string]string{"ca.crt": pki.CAFile, "tls.crt": pki.CertFile, "tls.key": pki.KeyFile} {
-			if b, ok := secret.Data[key]; ok {
+			if b, ok := current[key]; ok {
 				if err := os.WriteFile(filepath.Join(dir, file), b, 0o600); err != nil {
 					return "", err
 				}
@@ -203,7 +210,7 @@ func (k Kubernetes) ensureTLS(ctx context.Context, name string, hosts []string, 
 		return "", err
 	}
 	fmt.Fprintf(k.Log, "-> new TLS certificate (secret %s)\n", name)
-	if err := k.kubectl(ctx, manifest, "apply", "--server-side", "--force-conflicts", "--field-manager", "zero7ctl", "-f", "-"); err != nil {
+	if err := k.Cluster.Apply(ctx, manifest); err != nil {
 		return "", err
 	}
 	return sum, nil
@@ -211,48 +218,32 @@ func (k Kubernetes) ensureTLS(ctx context.Context, name string, hosts []string, 
 
 // Apply runs the phases in order and waits for migrations and rollouts.
 func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
-	apply := []string{"apply", "--server-side", "--force-conflicts", "--field-manager", "zero7ctl", "-f", "-"}
 	withDB, err := hasObject(p.Platform, "StatefulSet", DBStatefulSet)
 	if err != nil {
 		return err
 	}
 	var digests tlsDigests
-	steps := []struct {
-		stdin []byte
-		args  []string
-	}{
-		{p.Namespaces, apply},
-		// Jobs are immutable: remove the finished jobs of the last release first.
-		{nil, []string{"-n", Namespace, "delete", "job", "-l", JobSelector, "--ignore-not-found", "--wait"}},
-		{p.Platform, apply},
-		// Clients connect at start: the event bus (possibly with a new certificate) first.
-		{nil, []string{"-n", Namespace, "rollout", "status", "statefulset", "zero7-nats", "--timeout", k.RolloutTimeout.String()}},
-		{nil, []string{"-n", Namespace, "wait", "--for=condition=complete", "job", "-l", DBSetupSelector, "--timeout", k.MigrationTimeout.String()}},
-		{p.Migrations, apply},
-		{nil, []string{"-n", Namespace, "wait", "--for=condition=complete", "job", "-l", MigrationSelector, "--timeout", k.MigrationTimeout.String()}},
-		{p.Apps, apply},
-		{nil, []string{"-n", Namespace, "rollout", "status", "deployment", "-l", PartOfSelector, "--timeout", k.RolloutTimeout.String()}},
-	}
-	if withDB {
-		// A changed certificate or pg_hba.conf restarts the database: the migrations must not
-		// start against the instance that is about to stop.
-		wait := steps[4]
-		wait.stdin, wait.args = nil, []string{"-n", Namespace, "rollout", "status", "statefulset", DBStatefulSet,
-			"--timeout", k.RolloutTimeout.String()}
-		steps = slices.Insert(steps, 4, wait)
-	}
-	for i, s := range steps {
-		stdin := s.stdin
-		if digests.nats != "" && stdin != nil {
-			var err error
-			if stdin, err = annotateTLS(stdin, digests); err != nil {
-				return err
+	apply := func(what string, manifests []byte) func() error {
+		return func() error {
+			if digests.nats != "" {
+				var err error
+				if manifests, err = annotateTLS(manifests, digests); err != nil {
+					return err
+				}
 			}
+			fmt.Fprintf(k.Log, "-> apply %s\n", what)
+			return k.Cluster.Apply(ctx, manifests)
 		}
-		if err := k.kubectl(ctx, stdin, s.args...); err != nil {
-			return err
+	}
+	wait := func(what string, f func() error) func() error {
+		return func() error {
+			fmt.Fprintf(k.Log, "-> wait for %s\n", what)
+			return f()
 		}
-		if i == 0 {
+	}
+	steps := []func() error{
+		apply("namespace", p.Namespaces),
+		func() error {
 			// After the namespace exists: the event bus (and the database of the
 			// postgres-statefulset component) and their clients need the certificates.
 			var err error
@@ -260,10 +251,43 @@ func (k Kubernetes) Apply(ctx context.Context, p Phases) error {
 				return err
 			}
 			if withDB {
-				if digests.db, err = k.ensureTLS(ctx, DBTLSSecret, dbHosts, time.Now()); err != nil {
-					return err
-				}
+				digests.db, err = k.ensureTLS(ctx, DBTLSSecret, dbHosts, time.Now())
 			}
+			return err
+		},
+		// Jobs are immutable: remove the finished jobs of the last release first.
+		wait("the jobs of the last release to be removed", func() error {
+			return k.Cluster.DeleteJobs(ctx, Namespace, JobSelector, k.MigrationTimeout)
+		}),
+		apply("platform services", p.Platform),
+		// Clients connect at start: the event bus (possibly with a new certificate) first.
+		wait("the event bus (NATS)", func() error {
+			return k.Cluster.WaitStatefulSet(ctx, Namespace, "zero7-nats", k.RolloutTimeout)
+		}),
+	}
+	if withDB {
+		// A changed certificate or pg_hba.conf restarts the database: the migrations must not
+		// start against the instance that is about to stop.
+		steps = append(steps, wait("the database", func() error {
+			return k.Cluster.WaitStatefulSet(ctx, Namespace, DBStatefulSet, k.RolloutTimeout)
+		}))
+	}
+	steps = append(steps,
+		wait("the database setup", func() error {
+			return k.Cluster.WaitJobs(ctx, Namespace, DBSetupSelector, k.MigrationTimeout)
+		}),
+		apply("migrations", p.Migrations),
+		wait("the migrations", func() error {
+			return k.Cluster.WaitJobs(ctx, Namespace, MigrationSelector, k.MigrationTimeout)
+		}),
+		apply("apps", p.Apps),
+		wait("the apps to roll out", func() error {
+			return k.Cluster.WaitDeployments(ctx, Namespace, PartOfSelector, k.RolloutTimeout)
+		}),
+	)
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
 		}
 	}
 	return nil

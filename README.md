@@ -139,7 +139,10 @@ zero7ctl                 # menu: open shop, till and dashboard, copy the admin p
 
 ## Requirements
 
-Running a release needs only Docker and `zero7ctl` (above). For development and the cluster targets:
+Running a release needs only `zero7ctl` (above) and Docker: Docker runs the Compose target and checks the image
+signatures (the pinned cosign image; an installed `cosign` is used instead). No other client for OpenShift and
+Azure (`zero7ctl` has Kubernetes, Kustomize, Helm and the Azure SDK built in). For development and the IaC
+alternative:
 
 | Tool                | Version        | Needed for                                   |
 | ------------------- | -------------- | -------------------------------------------- |
@@ -147,8 +150,7 @@ Running a release needs only Docker and `zero7ctl` (above). For development and 
 | pnpm                | 12.30.1        | workspace (`npm install -g pnpm@12.30.1`)    |
 | Docker with Compose | current        | local infrastructure, images, Compose target |
 | Go                  | 1.27.5         | building `zero7ctl`                          |
-| kubectl (or `oc`)   | 1.37           | Kubernetes and OpenShift targets             |
-| OpenTofu            | 1.13 or later  | cloud infrastructure (`tofu/`)               |
+| OpenTofu            | 1.13 or later  | GCP and AWS infrastructure (`tofu/`)         |
 
 ## Configuration
 
@@ -220,7 +222,7 @@ images with `zero7ctl`:
 | --- | ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------- |
 | 1   | [Single host (Docker Compose)](#1-single-host-docker-compose)    | one computer with Docker (macOS, Linux, Windows) | `zero7ctl compose setup` / `up` |
 | 2   | [OpenShift / OKD](#2-openshift--okd)                             | existing cluster (also APPUiO Cloud)             | `zero7ctl openshift setup`      |
-| 3   | [Azure (AKS, Switzerland North)](#3-azure-aks-switzerland-north) | `tofu/azure`                                     | `zero7ctl deploy azure`         |
+| 3   | [Azure (AKS, Switzerland North)](#3-azure-aks-switzerland-north) | created by `zero7ctl` (or `tofu/azure`)          | `zero7ctl azure setup`          |
 | 4   | [GCP (GKE, Zurich)](#4-gcp-gke-zurich)                           | `tofu/gcp`                                       | `zero7ctl deploy gcp`           |
 | 5   | [AWS (EKS, Zurich)](#5-aws-eks-zurich)                           | `tofu/aws`                                       | `zero7ctl deploy aws`           |
 | 6   | [CI/CD (GitHub Actions)](#6-cicd-github-actions)                 | the clusters of options 2 to 5                   | workflow **Release** and GitOps |
@@ -265,14 +267,18 @@ Windows, in PowerShell without administrator rights (on ARM use `zero7ctl-window
 }
 ```
 
-`zero7ctl update` replaces the program itself where it may write (Windows); in `/usr/local/bin` it points to the
-install command above. To check a download by hand, fetch `checksums.txt` and `checksums.txt.sigstore.json` of the
+`zero7ctl update` replaces the program itself; in `/usr/local/bin` (owned by root) it installs with `sudo` and may
+ask for your password. To check a download by hand, fetch `checksums.txt` and `checksums.txt.sigstore.json` of the
 release, then: `cosign verify-blob --key go/internal/deploy/cosign.pub --bundle checksums.txt.sigstore.json
 --rekor-threshold=0 --timestamp-threshold=0 checksums.txt` and compare `shasum -a 256` of the file with its line in
 `checksums.txt` (e.g. `zero7ctl-darwin-arm64`).
 
 From a repository checkout: `go -C go build -o ~/bin/zero7ctl ./cmd/zero7ctl` (a development build, it works on the
 files of the checkout).
+
+**Tab completion:** `zero7ctl completion install` turns it on for zsh, bash or fish (new terminals); PowerShell:
+`zero7ctl completion powershell --help`. Commands are quiet; `--verbose` shows every step (image digests, compose
+commands and their output).
 
 ### 1. Single host (Docker Compose)
 
@@ -293,7 +299,8 @@ commit's signed images: no repository checkout needed.
    <https://api.localhost/dashboard> (user `superadmin`, `zero7ctl compose password` copies the password), and
    Mailpit with every mail of the stack at <https://mail.localhost>.
 5. Optional: `zero7ctl compose configure` sets up a real mail server (test mail first) and the Stripe test keys.
-   `zero7ctl user add` adds staff users (see [Staff users](#operations)).
+   `zero7ctl user add` adds staff users (see [Staff users](#operations)). A stack without mail (e.g. of v1.0) gets a
+   hint to run `compose configure` after `up`; an `up` on new, empty volumes points to `compose seed`.
 
 Started without arguments, `zero7ctl` shows a menu; every entry is also a command:
 
@@ -306,10 +313,12 @@ Started without arguments, `zero7ctl` shows a menu; every entry is also a comman
 | `zero7ctl compose trust [--remove]`                      | `localhost` only: trusts Caddy's local CA (macOS keychain, Windows store; Linux: a file)  |
 | `zero7ctl compose configure`                             | mail (Mailpit, SMTP with test mail, or off) and Stripe keys; restarts the stack           |
 | `zero7ctl user add`                                      | a staff user with the role `verkauf`, `lager` or `filialleitung`                          |
+| `zero7ctl user password <e-mail>`, `remove <e-mail>`     | new password to the clipboard (never printed); removes a staff user after confirmation    |
 | `zero7ctl compose status`, `logs [-f] [service]`, `down` | containers, logs, stop (data and settings stay)                                           |
 | `zero7ctl compose move <folder>`                         | moves the stack to another folder; the data (Docker volumes) stays                        |
 | `zero7ctl compose teardown`                              | removes containers, all data, the CA trust and the stack folder (asks to type `delete`)   |
 | `zero7ctl update`                                        | replaces `zero7ctl` with the latest release (signed checksums checked), then `compose up` |
+| `zero7ctl completion install`                            | tab completion in zsh, bash or fish                                                       |
 
 Good to know:
 
@@ -336,16 +345,18 @@ Good to know:
 An existing OpenShift 4.x or OKD cluster, also a managed one with a quota such as APPUiO Cloud. Everything runs in
 it: PostgreSQL (CloudNativePG when its operator is installed, else a StatefulSet) and S3 storage with SeaweedFS.
 
-1. Install [`zero7ctl`](#install-zero7ctl) and `oc`, then sign in: `oc login --server=https://api.<cluster>:6443`
-   (on APPUiO Cloud: copy the login command from the console, _Copy login command_).
+1. Install [`zero7ctl`](#install-zero7ctl) (no `oc` needed) and sign in: `zero7ctl openshift login` asks for the
+   token, hidden, then for the API address (`https://api.<cluster>:6443`). On APPUiO Cloud: _Copy login command_ in
+   the console and paste the whole `oc login --token=… --server=…` line at the token prompt: it takes both from it.
+   The login stays in a file of its own (mode 0600) in the user config folder and wins over `KUBECONFIG`;
+   `zero7ctl openshift logout` removes it.
 2. `zero7ctl openshift setup --email shop@example.ch`: asks for store name and domain (default: the cluster's
    route domain, hosts `zero7-www.`, `zero7-api.`, `zero7-kasse.`), writes manifests and new secrets to
    `./zero7-openshift`, creates the namespace `zero7`, deploys the signed release, loads the base data and the
    sample stock. On APPUiO Cloud it adds the components `appuio` and `small-quota` and waits up to 30 minutes for the
    rollout (the quota holds one release at a time).
-3. Open the URLs it prints; the `superadmin` password is `SUPERADMIN_PASSWORD` in
-   `zero7-openshift/kubernetes/overlays/openshift/secrets.env`. Keep the folder: it holds the secrets, and
-   `openshift setup` run again updates the installation with them.
+3. Open the URLs it prints; `zero7ctl openshift password` copies the `superadmin` password to the clipboard. Keep
+   the folder: it holds the secrets, and `openshift setup` run again updates the installation with them.
 4. Remove everything: `zero7ctl openshift teardown` deletes the namespace with all data and the folder.
 
 Mail stays off and the shop uses the demo payment. For a real installation (own domain, SMTP, Stripe, Vault or
@@ -357,57 +368,39 @@ stays at one pod; `zero7ctl capacity openshift --tag <git-sha>` adds up the requ
 
 ### 3. Azure (AKS, Switzerland North)
 
-`tofu/azure` provides AKS, PostgreSQL Flexible Server and Key Vault; SeaweedFS in the cluster stores the images
-(Azure Blob does not speak S3). Needs a repository checkout and `az`, `tofu`, `kubectl`, `kubelogin` and `helm`.
+`zero7ctl azure setup` creates AKS, PostgreSQL Flexible Server and Key Vault (with a customer-managed disk key) in an
+existing resource group, installs the cluster add-ons and deploys the signed release. SeaweedFS in the cluster stores
+the images (Azure Blob does not speak S3). No `az`, `tofu`, `kubectl`, `kubelogin` or `helm` needed: `zero7ctl`
+deploys an ARM template through the Azure SDK, and Azure keeps the state (no state storage account).
 
-1. **Rights:** the principal that runs `tofu` (your account or a service principal) assigns roles, so it needs
-   _Owner_ (or _Contributor_ plus _User Access Administrator_) on the resource group. Into an existing resource group
-   (`-var resource_group_name=<rg>`), an owner of the group can grant it for the run:
+1. **Rights:** the account (or service principal) needs _Owner_ (or _Contributor_ plus _User Access
+   Administrator_) on the resource group: setup assigns roles. An owner of the group grants it, e.g. in the portal
+   (_Access control (IAM)_) or in Cloud Shell:
    `az role assignment create --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
-2. **State:** a storage account for the encrypted state, e.g.
-   `az storage account create -n <account> -g <rg> -l switzerlandnorth --sku Standard_LRS --min-tls-version TLS1_2 --allow-blob-public-access false`
-   and `az storage container create --auth-mode login --account-name <account> -n tfstate`; the principal needs
-   _Storage Blob Data Contributor_ on it. `backend.hcl` (not committed): `storage_account_name`,
-   `container_name = "tfstate"`, `key = "zero7-staging.tfstate"`, `use_azuread_auth = true`.
-3. **Allowed network:** the Kubernetes API and the Key Vault accept only `api_allowed_cidrs`. Use the address this
-   computer goes out with (`curl -s https://api.ipify.org`), which can differ from its public address.
-4. **Apply** ([`tofu/README.md`](tofu/README.md)):
+2. **Setup:** `zero7ctl azure setup --resource-group <rg> --email shop@example.ch --domain shop.example.ch`. It
+   signs in with a code for the browser (a service principal: `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`,
+   `AZURE_TENANT_ID`), picks the subscription, asks the remaining questions and shows the planned changes (what-if);
+   type `yes` to create them (about 15 minutes; without a terminal `--yes`). It checks the image signatures first,
+   so a wrong tag costs nothing. The Kubernetes API accepts only the address this computer goes out with, the Key
+   Vault also the cluster's subnet and trusted Azure services (`--allowed-address 203.0.113.10/32` for another
+   address). One setup per resource group. Answers (also `--sample`), manifests and secrets stay in
+   `./zero7-azure`; run setup again to update or to resume (it refuses another subscription or resource group).
+3. **DNS:** setup prints the three A records (`www.`, `api.`, `kasse.` to the Gateway address) and waits up to 30
+   minutes until `api.` resolves and answers over HTTPS (cert-manager, Let's Encrypt); then it loads the base data
+   and the sample stock (`--sample=false` without it) and prints the URLs. Check that `www.` and `kasse.` resolve too.
+4. **Sign in:** `zero7ctl azure password` copies the `superadmin` password to the clipboard. Mail stays off and the
+   shop uses the demo payment.
+5. **Remove:** `zero7ctl azure teardown` deletes everything setup created (tag `zero7-setup`; the resource group
+   stays) and the working folder; type `delete` to confirm. Remove the DNS records and the temporary role yourself:
+   `az role assignment delete --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
+   The Key Vault stays soft-deleted for 90 days (purge protection); a new setup gets a new name.
 
-   ```bash
-   cd tofu/azure
-   export TF_VAR_state_passphrase='…'
-   tofu init -backend-config=backend.hcl
-   tofu plan -out zero7.plan -var environment=staging -var resource_group_name=<rg> -var 'api_allowed_cidrs=["<address>/32"]'
-   tofu apply zero7.plan
-   ```
-
-5. **Cluster access:** local accounts are off; `tofu` gives the principal _Azure Kubernetes Service RBAC Cluster
-   Admin_. `az aks get-credentials -g <rg> -n $(tofu output -raw cluster_name)`, then
-   `kubelogin convert-kubeconfig -l azurecli`.
-6. **Add-ons** once per cluster (pinned versions, [`kubernetes/README.md`](kubernetes/README.md#cluster-add-ons-once-per-cluster)):
-   Envoy Gateway, cert-manager with the ClusterIssuer `letsencrypt`, External Secrets with `tofu output eso_client_id`.
-7. **Overlay** `kubernetes/overlays/azure`: `DB_HOST` = `tofu output postgres_fqdn`, `vaultUrl` in
-   `clustersecretstore.yml` = `tofu output key_vault_uri`, the three hosts, `STORE_LEGAL_NAME` and `STORE_EMAIL` in
-   `zero7-shop`; for a demo `EMAIL_DISABLED: 'true'` and `PAYMENT_DEMO: 'true'` in `zero7-api`.
-8. **Roll out:** `zero7ctl deploy azure --tag <git-sha>`.
-9. **DNS:** the three hosts as A records to the Gateway address
-   (`kubectl -n zero7 get gateway zero7 -o jsonpath='{.status.addresses[0].value}'`); cert-manager then gets the
-   certificates.
-10. **Data:** the `superadmin` password is the Key Vault secret `zero7-superadmin-password` (reading it needs
-    _Key Vault Secrets User_ and an allowed address):
-
-    ```bash
-    export ZERO7_ADMIN_PASSWORD=$(az keyvault secret show --vault-name <vault> -n zero7-superadmin-password --query value -o tsv)
-    zero7ctl seed azure --api-url https://api.<domain> --sample   # base data; --sample: demo stock
-    ```
-
-11. **Remove:** `tofu destroy` (an existing resource group stays), delete the state storage account and the DNS
-    records, and take back the temporary role:
-    `az role assignment delete --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
-    The Key Vault stays soft-deleted for 90 days (purge protection); a new apply gets a new name.
+Infrastructure as code instead: [`tofu/azure`](tofu/README.md) creates the same resources (keep it in sync with
+`go/internal/azure/zero7.json`), then the add-ons and the overlay by hand as in
+[`kubernetes/README.md`](kubernetes/README.md) and `zero7ctl deploy azure --tag <git-sha>`.
 
 **Scaling:** the HorizontalPodAutoscalers of the services; the AKS cluster autoscaler adds nodes between 2 and 4
-(`tofu/azure`, size `node_vm_size`).
+(size `Standard_D2s_v5`).
 
 ### 4. GCP (GKE, Zurich)
 
@@ -506,7 +499,11 @@ never pulled, not checked) skip it; `--skip-signature-check` turns the check off
   copies a generated password to the clipboard; with `--api-url` it works on a cluster (password of `superadmin` in
   `ZERO7_ADMIN_PASSWORD`). The same in the dashboard: _Settings → Administrators_. The roles come from the base data:
   `verkauf` (till), `lager` (stock, goods receipt, stocktake) and `filialleitung` (also registers, books, discounts
-  above the limit).
+  above the limit). `zero7ctl user password <e-mail>` gives a user a new password (clipboard; paste it at once),
+  `zero7ctl user remove <e-mail>` removes one (receipts keep the name).
+- **Till:** a pasted pairing note works too (the till takes the code out of it; _Code kopieren_ copies the code
+  alone). A new version of the till shows _Neu laden_ between sales only. Cash receipts show the amount handed over
+  and the change.
 - **Cash journal check:** the pos service verifies the hash chain on request (`/pos/journal/verify`).
 - **Switching platform:** move the data (pg_dump, rclone), roll out the other overlay, change DNS
   ([`kubernetes/README.md`](kubernetes/README.md#switch-platform)).

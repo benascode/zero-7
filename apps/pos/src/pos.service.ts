@@ -12,6 +12,10 @@ import {
 import { createEvent, type ReceiptDocument } from '@zero7/contracts';
 import {
   exceedsDiscountLimit,
+  extractPairingCode,
+  normalisePairingCode,
+  PAIRING_ALPHABET,
+  PAIRING_CODE_LENGTH,
   refundAmount,
   truncate,
   DiscountError,
@@ -96,15 +100,12 @@ export interface SaleInput {
   discount?: Discount;
   /** Required with any discount. */
   reason?: string;
+  /** Cash: the amount handed over (at least the amount due, at most CHF 1000 more). */
+  tenderedRappen?: number;
 }
 
-/** Pairing codes: unambiguous characters only (no 0/O, 1/I/L). */
-const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const PAIRING_CODE_LENGTH = 10;
-
-export function normalisePairingCode(code: string): string {
-  return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
+/** Cash handed over beyond the amount due (the till refuses more: a typing error). */
+export const MAX_OVERPAY_RAPPEN = 100_000;
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -135,6 +136,8 @@ export interface Receipt {
   paymentRef?: string;
   /** Card on a Stripe reader: what a card receipt must show (EMV application, AID, …). */
   card?: CardDetails;
+  /** Cash sales: the amount handed over (the change is the difference to payable). */
+  tenderedRappen?: number;
   /** Counter-receipts of Stripe payments: the state of the refund (not stored on the receipt). */
   refundStatus?: RefundStatus;
   createdBy: string;
@@ -243,6 +246,7 @@ interface ReceiptRow {
   store: StoreInfo | null;
   payment_ref: string | null;
   card: CardDetails | null;
+  tendered: number | null;
   created_by: string;
   created_at: Date;
 }
@@ -266,6 +270,7 @@ function receiptOf(r: ReceiptRow): Receipt {
     ...(r.store && { store: r.store }),
     ...(r.payment_ref && { paymentRef: r.payment_ref }),
     ...(r.card && { card: r.card }),
+    ...(r.tendered !== null && r.tendered !== undefined && { tenderedRappen: r.tendered }),
     createdBy: r.created_by,
     createdAt: r.created_at.toISOString(),
   };
@@ -506,7 +511,8 @@ export class PosService {
       const [pairing] = await tx.query<{ register_id: string }>(
         `DELETE FROM "register_pairing" WHERE "code_hash" = $1 AND "expires_at" > now()
          RETURNING "register_id"`,
-        [sha256(normalisePairingCode(code))],
+        // A pasted note works too; without a code in it, the input as typed (it matches none).
+        [sha256(extractPairingCode(code) ?? normalisePairingCode(code))],
       );
       if (!pairing) throw new UnprocessableEntityException('pairing code invalid or expired');
       await tx.query(
@@ -678,6 +684,18 @@ export class PosService {
         await this.claimReceiptId(tx, input.id);
         const { session, totals } = await this.priceSale(tx, input, lines, unlimitedDiscount);
         const { lines: booked, ...amounts } = totals;
+        const tendered = input.tenderedRappen;
+        if (tendered !== undefined) {
+          if (input.payment !== 'cash') {
+            throw new UnprocessableEntityException('only cash is handed over');
+          }
+          if (tendered < amounts.payableRappen) {
+            throw new UnprocessableEntityException('cash handed over is less than the amount due');
+          }
+          if (tendered - amounts.payableRappen > MAX_OVERPAY_RAPPEN) {
+            throw new UnprocessableEntityException('cash handed over is too much');
+          }
+        }
         const receipt = await this.insertReceipt(tx, {
           id: input.id,
           kind: 'sale',
@@ -687,6 +705,7 @@ export class PosService {
           lines: booked,
           ...(discounted && { reason: input.reason!.trim() }),
           ...(input.discount && { receiptDiscount: input.discount }),
+          ...(tendered !== undefined && { tenderedRappen: tendered }),
           createdBy: staffId,
         });
         await enqueue(
@@ -1803,8 +1822,8 @@ export class PosService {
       await tx.query<{ created_at: Date }>(
         `INSERT INTO "receipt" ("id", "number", "kind", "session_id", "payment", "total",
            "rounding", "payable", "discount", "lines", "vat", "refers_to", "reason",
-           "receipt_discount", "store", "payment_ref", "card", "created_by")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+           "receipt_discount", "store", "payment_ref", "card", "created_by", "tendered")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
          RETURNING "created_at"`,
         [
           r.id,
@@ -1825,6 +1844,7 @@ export class PosService {
           r.paymentRef ?? null,
           r.card ? JSON.stringify(r.card) : null,
           r.createdBy,
+          r.tenderedRappen ?? null,
         ],
       ),
     );

@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+// minPassword is the shortest staff password, in characters.
+const minPassword = 12
 
 // StaffRoles are the roles populate creates for the staff of a store.
 var StaffRoles = []string{"verkauf", "lager", "filialleitung"}
@@ -25,7 +29,7 @@ func (s Staff) Check() error {
 		return fmt.Errorf("e-mail %q is not an address", s.Email)
 	case !slices.Contains(StaffRoles, s.Role):
 		return fmt.Errorf("role %q is not one of %s", s.Role, strings.Join(StaffRoles, ", "))
-	case len(s.Password) < 12:
+	case utf8.RuneCountInString(s.Password) < minPassword:
 		return errors.New("the password needs at least 12 characters")
 	}
 	return nil
@@ -72,4 +76,79 @@ func AddStaff(ctx context.Context, c *Client, s Staff) error {
 	return c.GQL(ctx, `mutation($i:CreateAdministratorInput!){createAdministrator(input:$i){id}}`,
 		map[string]any{"i": map[string]any{"firstName": strings.TrimSpace(s.FirstName), "lastName": strings.TrimSpace(s.LastName),
 			"emailAddress": s.Email, "password": s.Password, "roleIds": []string{roleID}}}, nil)
+}
+
+// staffID finds the staff user with the login name email (Vendure keeps it in lower case).
+func staffID(ctx context.Context, c *Client, email string) (string, error) {
+	email = normaliseEmail(email)
+	var res struct {
+		Administrators struct {
+			Items []struct {
+				ID    string `json:"id"`
+				Email string `json:"emailAddress"`
+			} `json:"items"`
+		} `json:"administrators"`
+	}
+	if err := c.GQL(ctx, `query($e:String!){administrators(options:{filter:{emailAddress:{eq:$e}}}){items{id emailAddress}}}`,
+		map[string]any{"e": email}, &res); err != nil {
+		return "", err
+	}
+	for _, a := range res.Administrators.Items {
+		if normaliseEmail(a.Email) == email {
+			return a.ID, nil
+		}
+	}
+	return "", fmt.Errorf("no staff user %s", email)
+}
+
+// normaliseEmail is the login name as Vendure keeps it; the same for the check of superadmin
+// and the lookup, so no other spelling reaches it.
+func normaliseEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// protectedStaff is the user of zero7ctl and of the installation: not changed by these commands.
+const protectedStaff = "superadmin"
+
+// SetStaffPassword gives a staff user a new password.
+func SetStaffPassword(ctx context.Context, c *Client, email, password string) error {
+	email = normaliseEmail(email)
+	if email == protectedStaff {
+		return errors.New("superadmin is the sign-in of zero7ctl: change its password in the dashboard (profile) and " +
+			"set the same in the settings of the installation (SUPERADMIN_PASSWORD), or zero7ctl can no longer sign in")
+	}
+	if utf8.RuneCountInString(password) < minPassword {
+		return errors.New("the password needs at least 12 characters")
+	}
+	id, err := staffID(ctx, c, email)
+	if err != nil {
+		return err
+	}
+	return c.GQL(ctx, `mutation($i:UpdateAdministratorInput!){updateAdministrator(input:$i){id}}`,
+		map[string]any{"i": map[string]any{"id": id, "password": password}}, nil)
+}
+
+// RemoveStaff deletes a staff user (its sign-in; orders and receipts keep the name).
+func RemoveStaff(ctx context.Context, c *Client, email string) error {
+	email = normaliseEmail(email)
+	if email == protectedStaff {
+		return errors.New("superadmin cannot be removed")
+	}
+	id, err := staffID(ctx, c, email)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Delete struct {
+			Result  string `json:"result"`
+			Message string `json:"message"`
+		} `json:"deleteAdministrator"`
+	}
+	if err := c.GQL(ctx, `mutation($id:ID!){deleteAdministrator(id:$id){result message}}`, map[string]any{"id": id}, &res); err != nil {
+		return err
+	}
+	if res.Delete.Result != "DELETED" {
+		return fmt.Errorf("not removed: %s", res.Delete.Message)
+	}
+	return nil
 }

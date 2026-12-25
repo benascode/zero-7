@@ -17,6 +17,8 @@ const texts = {
     rounding: 'Rundung',
     paid: 'Bezahlt',
     refunded: 'Zurückbezahlt',
+    tendered: 'Bar erhalten',
+    change: 'Rückgeld',
     payment: { cash: 'Bar', card: 'Karte', twint: 'TWINT' },
     refundPending: 'Rückzahlung bei Stripe ausstehend',
     refundFailed: 'Rückzahlung abgelehnt',
@@ -38,6 +40,8 @@ const texts = {
     rounding: 'Arrondi',
     paid: 'Payé',
     refunded: 'Remboursé',
+    tendered: 'Espèces reçues',
+    change: 'Rendu',
     payment: { cash: 'Espèces', card: 'Carte', twint: 'TWINT' },
     refundPending: 'Remboursement en attente chez Stripe',
     refundFailed: 'Remboursement refusé',
@@ -59,6 +63,8 @@ const texts = {
     rounding: 'Arrotondamento',
     paid: 'Pagato',
     refunded: 'Rimborsato',
+    tendered: 'Contanti ricevuti',
+    change: 'Resto',
     payment: { cash: 'Contanti', card: 'Carta', twint: 'TWINT' },
     refundPending: 'Rimborso in sospeso presso Stripe',
     refundFailed: 'Rimborso rifiutato',
@@ -80,6 +86,8 @@ const texts = {
     rounding: 'Rounding',
     paid: 'Paid',
     refunded: 'Refunded',
+    tendered: 'Cash received',
+    change: 'Change',
     payment: { cash: 'Cash', card: 'Card', twint: 'TWINT' },
     refundPending: 'Refund pending at Stripe',
     refundFailed: 'Refund refused',
@@ -140,6 +148,12 @@ function rows(r: ReceiptDocument, locale: Locale): { lines: Row[]; totals: Row[]
       amount: chf(Math.abs(r.payableRappen)),
       strong: true,
     },
+    ...(r.tenderedRappen !== undefined
+      ? [
+          { label: t.tendered, amount: chf(r.tenderedRappen) },
+          { label: t.change, amount: chf(r.changeRappen ?? 0) },
+        ]
+      : []),
     // Card on a reader: brand, last digits and EMV data (card receipt rules).
     ...(r.card
       ? [

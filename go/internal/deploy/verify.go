@@ -38,6 +38,8 @@ type Verifier struct {
 	// KeyFile is a PEM public key; empty: the key built into zero7ctl.
 	KeyFile string
 	Log     io.Writer
+	// Detail gets a line per verified image with its digest; nil: only the summary in Log.
+	Detail io.Writer
 }
 
 // FindCosign returns the cosign binary on PATH, or "" to use the container image.
@@ -61,7 +63,10 @@ func (v Verifier) Verify(ctx context.Context, rel Release) (Release, error) {
 	}
 	defer cleanup()
 	pinned := Release{Registry: rel.Registry, Tag: rel.Tag, Digests: map[string]string{}}
-	fmt.Fprintf(v.Log, "-> checking the signatures of %d images (cosign)\n", len(Images))
+	detail := v.Detail
+	if detail == nil {
+		detail = io.Discard
+	}
 	for _, img := range Images {
 		ref := rel.Registry + "/" + img + ":" + rel.Tag
 		out, err := v.Run.Run(ctx, v.command(key, ref, rel.Tag))
@@ -76,8 +81,9 @@ func (v Verifier) Verify(ctx context.Context, rel Release) (Release, error) {
 			return rel, fmt.Errorf("signature of %s is for %s, want %s", ref, digest, want)
 		}
 		pinned.Digests[img] = digest
-		fmt.Fprintf(v.Log, "-> signature ok: %s@%s\n", ref, digest)
+		fmt.Fprintf(detail, "-> signature ok: %s@%s\n", ref, digest)
 	}
+	fmt.Fprintf(v.Log, "-> signatures ok: %d images of %s\n", len(Images), rel.Tag)
 	return pinned, nil
 }
 

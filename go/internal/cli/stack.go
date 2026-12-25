@@ -57,6 +57,7 @@ type stackOptions struct {
 	sample        bool
 	follow        bool
 	tail          int
+	seedNext      bool // setup: seed runs right after up
 }
 
 // stackRoot is the directory that holds docker-compose/: --root, else for release builds
@@ -159,6 +160,7 @@ func newStackCmds(o *options, in *bufio.Reader, interactive bool, stdout, stderr
 			if err := runInit(c, o, in, interactive, stdout, stderr); err != nil {
 				return err
 			}
+			o.st.seedNext = true // no hint to seed: it follows
 			if err := runUp(c.Context(), o, stdout, stderr); err != nil {
 				return err
 			}
@@ -502,7 +504,11 @@ func adoptSettings(src, dst string, stdout io.Writer) error {
 
 // ask reads one answer; Ctrl-C (ctx) ends the wait.
 func ask(ctx context.Context, in *bufio.Reader, stdout io.Writer, label, def string) (string, error) {
-	fmt.Fprintf(stdout, "%s [%s]: ", label, def)
+	if def == "" {
+		fmt.Fprintf(stdout, "%s: ", label)
+	} else {
+		fmt.Fprintf(stdout, "%s [%s]: ", label, def)
+	}
 	line, err := readLine(ctx, in)
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", fmt.Errorf("no answer: %w", err)
@@ -565,11 +571,17 @@ func runUp(ctx context.Context, o *options, stdout, stderr io.Writer) error {
 	if err := installStackFiles(filepath.Dir(s.Dir)); err != nil {
 		return err
 	}
-	s.Log = stdout
+	s.Log, s.Verbose = stdout, o.verbose
 	oldVolumes, err := migrateLegacyProject(ctx, s, o.docker, stdout)
 	if err != nil {
 		return err
 	}
+	// No database volume yet (after the move of an old stack there is one): up starts empty.
+	existing, err := volumesOf(ctx, s.Run, o.docker, deploy.ComposeProject)
+	if err != nil {
+		return err
+	}
+	emptyDatabase := !slices.Contains(existing, deploy.ComposeProject+"_pgdata")
 	if err := s.Deploy(ctx, rel); err != nil {
 		if len(oldVolumes) > 0 {
 			fmt.Fprintln(stdout, "the old volumes are kept:", strings.Join(oldVolumes, " "))
@@ -584,6 +596,12 @@ func runUp(ctx context.Context, o *options, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "done: compose @ %s\n", rel.Tag)
 	for _, u := range stackURLs(env) {
 		fmt.Fprintf(stdout, "%-10s %s\n", u[0]+":", u[1])
+	}
+	if emptyDatabase && !o.st.seedNext {
+		fmt.Fprintln(stdout, "New, empty database: load the base data with zero7ctl compose seed")
+	}
+	if deploy.IsLocalHost(env["API_HOST"]) && (env["SMTP_HOST"] == "" || env["EMAIL_DISABLED"] == "true") {
+		fmt.Fprintln(stdout, "Mail is off: zero7ctl compose configure sends the mails of this stack to Mailpit (https://"+localMailHost+")")
 	}
 	return nil
 }
@@ -615,7 +633,7 @@ func runSeed(c *cobra.Command, o *options, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer client.Logout(context.WithoutCancel(ctx))
-	return importSample(ctx, client, stdout, stderr)
+	return importSample(ctx, client, stdout)
 }
 
 // populate loads the base data; Vendure's start-up log is shown only when it fails.

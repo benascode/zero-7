@@ -34,15 +34,15 @@ export function CashPanel({
   dueRappen: number;
   busy: boolean;
   onCancel: () => void;
-  /** Change to hand back (0 when paid exactly). */
-  onPay: (changeRappen: number) => void;
+  /** The amount handed over (the amount due when paid exactly). */
+  onPay: (receivedRappen: number) => void;
 }) {
   const { t, chf } = useI18n();
   const [given, setGiven] = useState('');
   const received = given.trim() ? parseAmount(given) : dueRappen;
   const tooMuch = received !== null && received - dueRappen > MAX_OVERPAY_RAPPEN;
   const enough = received !== null && received >= dueRappen && !tooMuch;
-  const pay = (amount: number) => onPay(amount - dueRappen);
+  const pay = (amount: number) => onPay(amount);
   return (
     <section
       aria-label={t('Barzahlung')}

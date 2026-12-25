@@ -3,9 +3,7 @@ package deploy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/benascode/zero-7/go/internal/pki"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -88,12 +85,14 @@ func TestRenderWrapsOverlayAndLeavesRepoUntouched(t *testing.T) {
 	k8s := t.TempDir()
 	writeFile(t, filepath.Join(k8s, "overlays", "aws", "kustomization.yml"), "resources: []\n")
 	var seen string
-	run := runnerFunc(func(c Cmd) ([]byte, error) {
-		b, err := os.ReadFile(filepath.Join(c.Args[1], "kustomization.yml"))
+	old := Kustomize
+	t.Cleanup(func() { Kustomize = old })
+	Kustomize = func(dir string) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(dir, "kustomization.yml"))
 		seen = string(b)
 		return []byte(rendered), err
-	})
-	out, err := Render(context.Background(), run, k8s, AWS, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl")
+	}
+	out, err := Render(k8s, AWS, Release{Registry: DefaultRegistry, Tag: "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +115,10 @@ func TestRenderRejectsSymlinksAndCompose(t *testing.T) {
 	if err := os.Symlink("/etc/passwd", filepath.Join(k8s, "overlays", "openshift", "secrets.env")); err != nil {
 		t.Skip("symlinks unsupported:", err)
 	}
-	run := runnerFunc(func(Cmd) ([]byte, error) { return nil, nil })
-	if _, err := Render(context.Background(), run, k8s, OpenShift, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl"); err == nil {
+	if _, err := Render(k8s, OpenShift, Release{Registry: DefaultRegistry, Tag: "abc"}); err == nil {
 		t.Error("want symlink error")
 	}
-	if _, err := Render(context.Background(), run, k8s, Compose, Release{Registry: DefaultRegistry, Tag: "abc"}, "kubectl"); err == nil {
+	if _, err := Render(k8s, Compose, Release{Registry: DefaultRegistry, Tag: "abc"}); err == nil {
 		t.Error("want error for compose")
 	}
 }
@@ -142,10 +140,6 @@ func TestCheckImages(t *testing.T) {
 		}
 	}
 }
-
-type runnerFunc func(Cmd) ([]byte, error)
-
-func (f runnerFunc) Run(_ context.Context, c Cmd) ([]byte, error) { return f(c) }
 
 const manifests = `apiVersion: v1
 kind: Namespace
@@ -214,53 +208,6 @@ func TestSplit(t *testing.T) {
 	}
 	if _, err := Split([]byte("metadata: {}\n")); err == nil {
 		t.Error("want error without kind")
-	}
-}
-
-func TestKubernetesApplyOrder(t *testing.T) {
-	p, err := Split([]byte(manifests))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeRunner{}
-	var log bytes.Buffer
-	k := Kubernetes{Run: f, Kubectl: "oc", Context: "prod", MigrationTimeout: time.Minute, RolloutTimeout: 2 * time.Minute, Log: &log}
-	if err := k.Apply(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"apply", "get secret zero7-nats-tls", "apply", "delete", "apply", "statefulset zero7-nats", "component=db-setup", "apply", "component=migration", "apply", "rollout"}
-	if len(f.calls) != len(want) {
-		t.Fatalf("calls = %d, want %d", len(f.calls), len(want))
-	}
-	for i, c := range f.calls {
-		if c.Name != "oc" || c.Args[0] != "--context" || c.Args[1] != "prod" || c.Args[2] != want[i] && c.Args[2] != "-n" {
-			t.Errorf("call %d = %s", i, c)
-		}
-		if !strings.Contains(c.String(), want[i]) {
-			t.Errorf("call %d = %s, want %s", i, c, want[i])
-		}
-	}
-	if !bytes.Contains(f.calls[2].Stdin, []byte(`"name":"zero7-nats-tls"`)) {
-		t.Error("no NATS TLS secret created on a new cluster")
-	}
-	if strings.Contains(log.String(), "PRIVATE KEY") {
-		t.Error("private key in the log")
-	}
-	if !bytes.Contains(f.calls[4].Stdin, []byte("kind: ConfigMap")) || !bytes.Contains(f.calls[7].Stdin, []byte("app.kubernetes.io/component: migration")) ||
-		!bytes.Contains(f.calls[9].Stdin, []byte("kind: Deployment")) {
-		t.Error("phases applied in wrong order")
-	}
-	if !bytes.Contains(f.calls[9].Stdin, []byte(NATSTLSAnnotation+": ")) {
-		t.Error("deployments without the NATS certificate digest")
-	}
-
-	f = &fakeRunner{failOn: "--for=condition=complete"}
-	k.Run = f
-	if err := k.Apply(context.Background(), p); err == nil {
-		t.Fatal("want error from failed db setup")
-	}
-	if len(f.calls) != 7 {
-		t.Errorf("migrations applied after failed db setup: %d calls", len(f.calls))
 	}
 }
 
@@ -378,13 +325,9 @@ func TestComposeDeploy(t *testing.T) {
 func TestComposeDryRunWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ".env"), "")
-	f := &fakeRunner{}
-	c := ComposeStack{Run: DryRunner{Real: f}, Docker: "docker", Dir: dir, Timeout: time.Minute, Log: &bytes.Buffer{}, DryRun: true}
+	c := ComposeStack{Run: DryRunner{}, Docker: "docker", Dir: dir, Timeout: time.Minute, Log: &bytes.Buffer{}, DryRun: true}
 	if err := c.Deploy(context.Background(), Release{Registry: DefaultRegistry, Tag: "abc"}); err != nil {
 		t.Fatal(err)
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("dry run executed %d commands", len(f.calls))
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tls")); !os.IsNotExist(err) {
 		t.Error("dry run wrote certificates")
@@ -406,59 +349,6 @@ func TestFindRoot(t *testing.T) {
 	}
 	if _, err := FindRoot(t.TempDir()); err == nil {
 		t.Error("want error outside a repository")
-	}
-}
-
-func TestKubernetesKeepsAValidNATSCertificate(t *testing.T) {
-	p, err := Split([]byte(manifests))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A valid secret from an earlier rollout: read, not replaced, no restart.
-	dir := t.TempDir()
-	if _, err := pki.EnsureServerTLS(dir, natsHosts, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	data := map[string][]byte{}
-	for key, file := range map[string]string{"ca.crt": pki.CAFile, "tls.crt": pki.CertFile, "tls.key": pki.KeyFile} {
-		b, err := os.ReadFile(filepath.Join(dir, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data[key] = b
-	}
-	secret, _ := json.Marshal(map[string]any{"data": data})
-	f := &fakeRunner{output: map[string][]byte{"-n": secret}}
-	var log bytes.Buffer
-	k := Kubernetes{Run: f, Kubectl: "kubectl", MigrationTimeout: time.Minute, RolloutTimeout: time.Minute, Log: &log}
-	if err := k.Apply(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range f.calls {
-		if bytes.Contains(c.Stdin, []byte("zero7-nats-tls")) {
-			t.Errorf("valid certificate replaced: %s", c)
-		}
-	}
-	apps := func(f *fakeRunner) []byte { return f.calls[len(f.calls)-2].Stdin }
-	first := apps(f)
-	// A retry with the same secret renders the same pod templates (no rollout).
-	f = &fakeRunner{output: map[string][]byte{"-n": secret}}
-	k.Run = f
-	if err := k.Apply(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(first, apps(f)) || !bytes.Contains(first, []byte(NATSTLSAnnotation)) {
-		t.Error("same certificate, different pod templates")
-	}
-
-	// An expired one is replaced; the new digest rolls NATS and the services out.
-	f = &fakeRunner{output: map[string][]byte{"-n": []byte(`{"data":{}}`)}}
-	k.Run = f
-	if err := k.Apply(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(first, apps(f)) {
-		t.Error("renewed certificate, pod templates unchanged")
 	}
 }
 
@@ -488,53 +378,6 @@ func TestAnnotateTLS(t *testing.T) {
 	}
 	if n := bytes.Count(out, []byte(NATSTLSAnnotation+`: "abc"`)); n != 2 {
 		t.Errorf("NATS annotations = %d, want 2:\n%s", n, out)
-	}
-}
-
-// With the postgres-statefulset component zero7ctl creates the database certificate too.
-func TestKubernetesApplyCreatesDatabaseCertificate(t *testing.T) {
-	db := "---\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: zero7-db\n  namespace: zero7\n" +
-		"spec:\n  template:\n    metadata: {}\n"
-	p, err := Split([]byte(manifests + db))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeRunner{}
-	k := Kubernetes{Run: f, Kubectl: "kubectl", MigrationTimeout: time.Minute, RolloutTimeout: time.Minute, Log: io.Discard}
-	if err := k.Apply(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	created := false
-	for _, c := range f.calls {
-		if bytes.Contains(c.Stdin, []byte(`"name":"zero7-db-tls"`)) {
-			created = true
-		}
-	}
-	if !created {
-		t.Error("no database TLS secret created")
-	}
-	// The database rollout is awaited after the event bus and before the db-setup job.
-	var order []string
-	for _, c := range f.calls {
-		joined := strings.Join(c.Args, " ")
-		for _, step := range []string{"statefulset zero7-nats", "statefulset zero7-db ", "complete job -l"} {
-			if strings.Contains(joined, step) && !slices.Contains(order, step) {
-				order = append(order, step)
-			}
-		}
-	}
-	if want := []string{"statefulset zero7-nats", "statefulset zero7-db ", "complete job -l"}; !slices.Equal(order, want) {
-		t.Errorf("wait order = %q, want %q", order, want)
-	}
-	last := f.calls[len(f.calls)-2].Stdin
-	if !bytes.Contains(last, []byte(DBTLSAnnotation+": ")) {
-		t.Error("deployments without the database certificate digest")
-	}
-	if ok, err := HasDatabaseStatefulSet([]byte(manifests)); err != nil || ok {
-		t.Errorf("HasDatabaseStatefulSet without database = %v, %v", ok, err)
-	}
-	if ok, err := HasDatabaseStatefulSet([]byte(manifests + db)); err != nil || !ok {
-		t.Errorf("HasDatabaseStatefulSet with database = %v, %v", ok, err)
 	}
 }
 

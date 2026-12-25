@@ -93,6 +93,9 @@ export const receiptDocument = z.object({
   roundingRappen: signedRappen,
   payableRappen: signedRappen,
   payment: z.enum(['cash', 'card', 'twint']),
+  /** Cash sales: the amount handed over and the change given back. */
+  tenderedRappen: rappen.optional(),
+  changeRappen: rappen.optional(),
   /** Counter-receipts of Stripe payments: the refund is still pending or was refused. */
   refund: z.enum(['pending', 'failed']).optional(),
   /** Card on a reader: what a card receipt must show (brand, last digits, EMV data). */

@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/benascode/zero-7/go/internal/deploy"
+	"github.com/benascode/zero-7/go/internal/kube"
 	"github.com/benascode/zero-7/go/internal/stock"
 )
 
@@ -21,9 +23,22 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	locationFile = func() (string, error) { return filepath.Join(dir, "zero7ctl", "stack"), nil }
+	// No test reaches a real cluster or the user's logins.
+	kube.ConfigFile = func(target string) string { return filepath.Join(dir, "zero7ctl", target+".kubeconfig") }
+	connect = oldConnect
+	deploy.Kustomize = fakeKustomize
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// oldConnect is the connect of the tests: no cluster unless a test fakes one.
+func oldConnect(string, string) (cluster, error) { return nil, errors.New("no cluster in tests") }
+
+// fakeKustomize renders a namespace and a deployment (the overlays of fakeRepo are empty).
+func fakeKustomize(string) ([]byte, error) {
+	return []byte("kind: Namespace\nmetadata: {name: zero7, labels: {app.kubernetes.io/part-of: zero7}}\n---\n" +
+		"kind: Deployment\nmetadata: {name: a, labels: {app.kubernetes.io/part-of: zero7}}\n"), nil
 }
 
 // releaseWithoutHome is a release build that finds its stack like on a user's computer:
@@ -117,10 +132,14 @@ func TestMoveTakesTheStackToANewFolder(t *testing.T) {
 
 func TestTeardownRemovesEverythingAfterConfirmation(t *testing.T) {
 	cwd, _ := releaseWithoutHome(t)
-	calls := fakeStream(t)
+	fakeStream(t)
 	if _, errOut, code := run(t, "compose", "init", "-y"); code != 0 {
 		t.Fatal(errOut)
 	}
+	rec := &recorder{}
+	oldRunner := runner
+	runner = func(io.Writer) deploy.Runner { return rec }
+	t.Cleanup(func() { runner = oldRunner })
 	root := filepath.Join(cwd, stackDirName)
 	var out bytes.Buffer
 	o := &options{docker: "docker"}
@@ -139,8 +158,18 @@ func TestTeardownRemovesEverythingAfterConfirmation(t *testing.T) {
 	if rememberedStack() != "" {
 		t.Errorf("location still remembered: %q", rememberedStack())
 	}
-	if len(*calls) == 0 || !strings.Contains((*calls)[0].String(), "down --volumes") {
-		t.Errorf("data not removed: %v", *calls)
+	// The stack of its settings file (quiet: compose output only on failure), then by project name.
+	var downs []string
+	for _, c := range rec.calls {
+		if strings.Contains(c.String(), "down --volumes") {
+			downs = append(downs, c.String())
+			if !c.Quiet {
+				t.Errorf("not quiet: %s", c)
+			}
+		}
+	}
+	if len(downs) != 3 || !strings.Contains(downs[0], "--env-file") {
+		t.Errorf("data not removed: %q", downs)
 	}
 }
 

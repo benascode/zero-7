@@ -5,67 +5,76 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/benascode/zero-7/go/internal/deploy"
+	"github.com/benascode/zero-7/go/internal/kube"
 )
 
-// clusterRunner answers like an APPUiO cluster without CloudNativePG and records the commands.
-type clusterRunner struct {
-	recorder
-	nsCreated, deployed bool
+// fakeOpenShift answers like an APPUiO cluster without CloudNativePG: cluster objects and
+// namespaces before their creation are forbidden (not found for the client).
+type fakeOpenShift struct {
+	deploy.DryCluster
+	nsCreated, deployed, seeded bool
+	applied                     int
 }
 
-func (r *clusterRunner) Run(ctx context.Context, c deploy.Cmd) ([]byte, error) {
-	a := strings.Join(c.Args, " ")
-	switch {
-	case a == "whoami":
-		return []byte("someone\n"), nil
-	case a == "whoami --show-server":
-		return []byte("https://api.example.appuio.cloud:6443\n"), nil
-	case strings.HasPrefix(a, "get ingresses.config.openshift.io"):
-		return []byte("apps.example.appuio.cloud"), nil
-	case strings.HasPrefix(a, "get crd"):
-		r.calls = append(r.calls, c)
-		return []byte("Error from server (NotFound)"), errNotFound
-	case strings.HasPrefix(a, "get namespace"):
-		r.calls = append(r.calls, c)
-		if !r.nsCreated {
-			if strings.Contains(a, "--ignore-not-found") {
-				return nil, nil
-			}
-			return nil, errNotFound
-		}
-		return []byte("namespace/zero7\n"), nil
-	case strings.HasPrefix(a, "get deployment zero7-api"):
-		if !r.deployed {
-			return nil, nil
-		}
-		return []byte("deployment.apps/zero7-api\n"), nil
-	case strings.HasPrefix(a, "get route"):
-		return []byte("zero7-api.apps.example.appuio.cloud=True\n"), nil
-	case strings.HasPrefix(a, "create namespace"):
-		r.nsCreated = true
-	case strings.HasPrefix(a, "auth can-i"):
-		return []byte("yes\n"), nil
-	case strings.HasPrefix(a, "delete namespace"):
-		r.nsCreated, r.deployed = false, false
+func (f *fakeOpenShift) Host() string                           { return "https://api.example.appuio.cloud:6443" }
+func (f *fakeOpenShift) WhoAmI(context.Context) (string, error) { return "someone", nil }
+func (f *fakeOpenShift) CreateNamespace(context.Context, string) error {
+	f.nsCreated = true
+	return nil
+}
+func (f *fakeOpenShift) DeleteNamespace(context.Context, string) error {
+	f.nsCreated, f.deployed = false, false
+	return nil
+}
+func (f *fakeOpenShift) NamespaceGone(context.Context, string) (bool, error) {
+	return !f.nsCreated, nil
+}
+func (f *fakeOpenShift) CanI(context.Context, string, string, string, string) (bool, error) {
+	return f.nsCreated, nil
+}
+func (f *fakeOpenShift) Apply(context.Context, []byte) error { f.applied++; return nil }
+func (f *fakeOpenShift) Exec(_ context.Context, _, deployment string, _ []string) ([]byte, error) {
+	f.seeded = deployment == "zero7-api"
+	return nil, nil
+}
+
+func (f *fakeOpenShift) Get(_ context.Context, gvr schema.GroupVersionResource, _, _ string) (*unstructured.Unstructured, bool, error) {
+	switch gvr {
+	case gvrNamespace:
+		return nil, f.nsCreated, nil
+	case gvrDeployment:
+		return nil, f.deployed, nil
+	case gvrRoute:
+		return &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"ingress": []any{
+			map[string]any{"host": "zero7-api.apps.example.appuio.cloud",
+				"conditions": []any{map[string]any{"type": "Admitted", "status": "True"}}}}}}}, true, nil
 	}
-	return r.recorder.Run(ctx, c)
+	return nil, false, nil // CRDs, ingress configuration: forbidden on APPUiO
 }
-
-var errNotFound = os.ErrNotExist
 
 func TestOpenShiftSetupWritesTheOverlayAndCreatesTheNamespace(t *testing.T) {
 	fakeRelease(t)
 	bundleAvailable = func() bool { return false } // the manifests of this checkout
-	rec := &clusterRunner{}
-	runner = func(io.Writer) deploy.Runner { return rec }
-	var seeded bool
-	oldPop := populateIn
-	t.Cleanup(func() { populateIn = oldPop })
-	populateIn = func(context.Context, deploy.Runner, string, string) error { seeded = true; return nil }
+	runner = func(io.Writer) deploy.Runner { return &recorder{} }
+	rec := &fakeOpenShift{}
+	connect = func(target, _ string) (cluster, error) {
+		if target != "openshift" {
+			t.Errorf("connect %s", target)
+		}
+		return rec, nil
+	}
+	t.Cleanup(func() { connect = oldConnect })
+	// The real overlay of this checkout, rendered by the built-in kustomize.
+	deploy.Kustomize = kube.Kustomize
+	t.Cleanup(func() { deploy.Kustomize = fakeKustomize })
 	dir := filepath.Join(t.TempDir(), "zero7-openshift")
 	out, errOut, code := run(t, "openshift", "setup", "-y", "--dir", dir, "--email", "shop@example.ch",
 		"--name", "Kinder & Co", "--sample=false", "--cosign", "cosign")
@@ -96,13 +105,11 @@ func TestOpenShiftSetupWritesTheOverlayAndCreatesTheNamespace(t *testing.T) {
 	if strings.Contains(out+errOut, secrets["SUPERADMIN_PASSWORD"]) || !strings.HasPrefix(secrets["NATS_PASSWORD"], "n") {
 		t.Error("secret printed or NATS password without a letter first")
 	}
-	if !rec.nsCreated || !seeded || !strings.Contains(out, "done: openshift @ "+testCommit) {
-		t.Errorf("namespace %v, seeded %v:\n%s", rec.nsCreated, seeded, out)
+	if !rec.nsCreated || !rec.seeded || rec.applied == 0 || !strings.Contains(out, "done: openshift @ "+testCommit) {
+		t.Errorf("namespace %v, seeded %v, applied %d:\n%s", rec.nsCreated, rec.seeded, rec.applied, out)
 	}
-	for _, c := range rec.calls {
-		if strings.HasPrefix(strings.Join(c.Args, " "), "get namespace") && c.Name != "oc" {
-			t.Errorf("cluster command with %q, want oc", c.Name)
-		}
+	if !strings.Contains(out, "CloudNativePG not visible") {
+		t.Errorf("no note on the database:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err != nil {
 		t.Error("no .gitignore for the secrets")
@@ -134,5 +141,92 @@ func TestOpenShiftSetupWritesTheOverlayAndCreatesTheNamespace(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("working folder left: %v", err)
+	}
+}
+
+func TestRouteDomainFromTheAPIAddress(t *testing.T) {
+	for server, want := range map[string]string{
+		"https://api.example.appuio.cloud:6443": "apps.example.appuio.cloud",
+		"https://api.okd.example.ch:6443":       "apps.okd.example.ch",
+		"https://k8s.example.ch:6443":           "",
+		"https://api.local:6443":                "",
+	} {
+		if got := domainFromServer(server); got != want {
+			t.Errorf("domainFromServer(%s) = %q, want %q", server, got, want)
+		}
+	}
+}
+
+func TestLoginTokenAndServer(t *testing.T) {
+	for in, want := range map[string]string{
+		"sha256~abc": "sha256~abc",
+		"oc login --token=sha256~abc --server=https://api.example.ch:6443": "sha256~abc",
+		"two words": "",
+	} {
+		if got := loginToken(in); got != want {
+			t.Errorf("loginToken(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{ //nolint:gosec // G101: made-up tokens of the test
+		"oc login --token=sha256~abc --server=https://api.example.ch:6443": "https://api.example.ch:6443",
+		"oc login --server https://api.example.ch:6443 --token=x":          "https://api.example.ch:6443",
+		"oc login https://api.example.ch:6443 --token=x":                   "https://api.example.ch:6443",
+		"oc login --server --token=sha256~secret":                          "",
+		"oc login --token=sha256~abc https://api.example.ch:6443":          "https://api.example.ch:6443",
+		"oc login -u dev https://api.example.ch:6443":                      "https://api.example.ch:6443",
+		"sha256~abc": "",
+	} {
+		if got := loginServer(in); got != want {
+			t.Errorf("loginServer(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, err := apiServer("--token=sha256~secret"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("apiServer accepts a flag: %v", err)
+	}
+	if _, err := apiServer("oc login --token=sha256~secret"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("apiServer repeats its input: %v", err)
+	}
+	for in, want := range map[string]string{
+		"api.example.ch:6443":          "https://api.example.ch:6443",
+		"https://api.example.ch:6443/": "https://api.example.ch:6443",
+		"http://api.example.ch:6443":   "",
+		"https://u:p@api.example.ch":   "",
+		"https://api.example.ch/x":     "",
+	} {
+		got, err := apiServer(in)
+		if (err != nil) != (want == "") || got != want && want != "" {
+			t.Errorf("apiServer(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestOpenShiftLoginKeepsTheTokenInItsOwnFile(t *testing.T) {
+	old := checkLogin
+	t.Cleanup(func() { checkLogin = old })
+	checkLogin = func(_ context.Context, server, token string, _ []byte) (string, error) {
+		if server != "https://api.example.ch:6443" || token != "sha256~secret" {
+			t.Errorf("login %s %s", server, token)
+		}
+		return "someone", nil
+	}
+	t.Setenv(openShiftTokenEnv, "oc login --token=sha256~secret --server=https://api.example.ch:6443")
+	// The server from the pasted command (no --server).
+	out, errOut, code := run(t, "openshift", "login")
+	if code != 0 || strings.Contains(out+errOut, "secret") {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	path := kube.ConfigFile("openshift")
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if fi, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("login file: %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "sha256~secret") || !strings.Contains(string(b), "https://api.example.ch:6443") {
+		t.Error("login file lacks server or token")
+	}
+	if _, _, code := run(t, "openshift", "logout"); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("logout kept the login")
 	}
 }

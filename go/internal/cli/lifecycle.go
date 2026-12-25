@@ -229,16 +229,25 @@ func runTeardown(ctx context.Context, o *options, in *bufio.Reader, ask bool, st
 			return fmt.Errorf("the local CA is still trusted (%w): run zero7ctl compose trust --remove, then teardown again", err)
 		}
 	}
+	fmt.Fprintln(stdout, "-> stopping the stack and deleting its data")
 	env, err := settings(s)
 	if err == nil {
-		if err := stream(ctx, manage(s, env, "down", "--volumes", "--remove-orphans"), stdout, stderr); err != nil {
+		c := manage(s, env, "down", "--volumes", "--remove-orphans")
+		if o.verbose {
+			err = stream(ctx, c, stdout, stderr)
+		} else {
+			c.Quiet = true
+			_, err = s.Run.Run(ctx, c)
+		}
+		if err != nil {
 			return err
 		}
 	}
-	// Also volumes without a settings file and those of the old project name.
+	// Also volumes without a settings file and those of the old project name. Quiet: compose
+	// warns when a project has nothing left ("No resource found to remove").
 	for _, p := range []string{deploy.ComposeProject, deploy.LegacyComposeProject} {
 		if _, err := s.Run.Run(ctx, deploy.Cmd{Name: o.docker, Args: []string{"compose", "--project-name", p,
-			"down", "--volumes", "--remove-orphans"}}); err != nil {
+			"down", "--volumes", "--remove-orphans"}, Quiet: true}); err != nil {
 			return fmt.Errorf("remove the containers and data: %w", err)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -104,13 +105,19 @@ func runUpdate(ctx context.Context, o *options, stdout, stderr io.Writer) error 
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
 	}
+	useSudo := false
 	if err := checkWritable(filepath.Dir(exe)); err != nil {
-		hint := fmt.Sprintf("install %s with the install command of the README instead, downloading %s/%s/%s",
-			tag, downloadBase, tag, assetName(runtime.GOOS, runtime.GOARCH))
-		if !o.upd.noStack {
-			hint += ", then run the same zero7ctl compose up as before to move the stack to it"
+		// A folder of root (/usr/local/bin, as the README installs it): the new program goes in
+		// with sudo, which asks for the password on the terminal.
+		if sudo := findSudo(); sudo == "" || !isTerminal(os.Stdin) {
+			hint := fmt.Sprintf("install %s with the install command of the README instead, downloading %s/%s/%s",
+				tag, downloadBase, tag, assetName(runtime.GOOS, runtime.GOARCH))
+			if !o.upd.noStack {
+				hint += ", then run the same zero7ctl compose up as before to move the stack to it"
+			}
+			return fmt.Errorf("cannot replace %s: %w\n%s", exe, err, hint)
 		}
-		return fmt.Errorf("cannot replace %s: %w\n%s", exe, err, hint)
+		useSudo = true
 	}
 	dir, err := os.MkdirTemp("", "zero7ctl-update-*")
 	if err != nil {
@@ -157,7 +164,12 @@ func runUpdate(ctx context.Context, o *options, stdout, stderr io.Writer) error 
 	if f := strings.Fields(string(ver)); len(f) != 2 || f[0] != tag {
 		return fmt.Errorf("the signed files are of release %q, not %s", strings.TrimSpace(string(ver)), tag)
 	}
-	if err := replaceExecutable(exe, filepath.Join(dir, asset)); err != nil {
+	if useSudo {
+		fmt.Fprintf(stdout, "-> %s belongs to root: installing with sudo (it may ask for your password)\n", filepath.Dir(exe))
+		if err := sudoInstall(ctx, filepath.Join(dir, asset), exe); err != nil {
+			return fmt.Errorf("replace %s with sudo: %w", exe, err)
+		}
+	} else if err := replaceExecutable(exe, filepath.Join(dir, asset)); err != nil {
 		return fmt.Errorf("replace %s: %w", exe, err)
 	}
 	fmt.Fprintf(stdout, "zero7ctl %s -> %s (%s)\n", Version, tag, exe)
@@ -291,6 +303,28 @@ func fileSHA256(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// Replaced in tests.
+var (
+	// findSudo returns the sudo binary ("" on Windows or without sudo).
+	findSudo = func() string {
+		if runtime.GOOS == "windows" {
+			return ""
+		}
+		p, err := exec.LookPath("sudo")
+		if err != nil {
+			return ""
+		}
+		return p
+	}
+	// sudoInstall copies the verified program over exe as root: install(1) writes a new file
+	// and renames it, so the running program is not changed in place.
+	sudoInstall = func(ctx context.Context, src, exe string) error {
+		cmd := exec.CommandContext(ctx, findSudo(), "install", "-m", "0755", src, exe)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+)
 
 // checkWritable reports early whether a new program can be put into dir, so an install in a
 // folder of root (/usr/local/bin) fails before the download and with a hint.

@@ -15,6 +15,8 @@ export interface PendingSale {
   /** Discount on the whole receipt and the reason for any discount. */
   discount?: Discount;
   reason?: string;
+  /** Cash: the amount handed over (for the change on the receipt, also after a reload). */
+  tenderedRappen?: number;
 }
 
 const KEY = 'zero7.pos.pendingSale';

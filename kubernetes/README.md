@@ -22,6 +22,21 @@ kubernetes/
 └── overlays/{openshift,azure,gcp,aws}
 ```
 
+`zero7ctl openshift setup` and `zero7ctl azure setup` do all of the steps below themselves (built-in Kubernetes
+client, Kustomize and Helm; no `oc`, `kubectl` or `helm`). The manual steps are for other clusters (GKE, EKS, an AKS
+from `tofu/azure`).
+
+`zero7ctl deploy`, `render`, `capacity` and `kustomize <dir>` need no `kubectl` either (`render`, `capacity` and
+`kustomize` need no cluster at all). `deploy` takes the login of `zero7ctl openshift login` or `azure setup` when
+there is one (their own file wins over `KUBECONFIG`), else `KUBECONFIG` or `~/.kube/config`. Before working on another
+cluster by hand, run `zero7ctl openshift logout`, or move away
+`<user config folder>/zero7ctl/azure.kubeconfig` (never `azure teardown` for this: it deletes the
+installation).
+
+AKS from `tofu/azure` (local accounts off, Azure RBAC):
+`az aks get-credentials -g <rg> -n $(tofu output -raw cluster_name)`, then
+`kubelogin convert-kubeconfig -l azurecli`.
+
 ## Cluster add-ons (once per cluster)
 
 ```bash
@@ -145,7 +160,9 @@ for more. `zero7ctl seed <target>` runs step 5 (`--sample --api-url …` adds th
 
    Instead of `zero7ctl deploy`, the cluster can pull releases itself (GitOps, below).
 
-5. Base data once (idempotent): `kubectl -n zero7 exec deploy/zero7-api -- /nodejs/bin/node dist/scripts/populate.js`
+5. Base data once (idempotent): `zero7ctl seed <target>`. Demo installations add the fictional sample stock with
+   `--sample --api-url https://api.<domain>`, signed in as `superadmin` with the password in `ZERO7_ADMIN_PASSWORD`
+   (set it from the vault or a password manager, not typed into the shell history).
 6. Online payment (optional): the secret `zero7-stripe` with `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and
    `STRIPE_PUBLISHABLE_KEY` (test keys for the free test mode, from the vault through External Secrets in the
    clouds). The pods read it only at start: restart them and wait

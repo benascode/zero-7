@@ -1,0 +1,360 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "zero-7 on Azure, as tofu/azure: AKS, PostgreSQL Flexible Server (private), Key Vault with the app secrets, Workload Identity for External Secrets, node disks with the project key. Deployed by zero7ctl azure setup; keep it in step with tofu/azure/main.tf."
+  },
+  "parameters": {
+    "name": { "type": "string", "defaultValue": "z7-demo" },
+    "suffix": { "type": "string", "minLength": 5, "maxLength": 5 },
+    "location": { "type": "string", "defaultValue": "switzerlandnorth" },
+    "setupId": { "type": "string" },
+    "deployerObjectId": { "type": "string" },
+    "deployerType": { "type": "string", "allowedValues": ["User", "ServicePrincipal"] },
+    "apiAllowedCidrs": { "type": "array", "minLength": 1 },
+    "nodeVmSize": { "type": "string", "defaultValue": "Standard_D2s_v5" },
+    "postgresMajor": { "type": "string", "defaultValue": "18" },
+    "diskKeyExpiration": {
+      "type": "int",
+      "metadata": { "description": "Unix time of the expiry of the first node disk key version" }
+    },
+    "dbAdminPassword": { "type": "securestring" },
+    "secrets": { "type": "secureObject" }
+  },
+  "variables": {
+    "tags": {
+      "project": "zero-7-platform",
+      "managedBy": "zero7ctl",
+      "zero7-setup": "[parameters('setupId')]"
+    },
+    "vaultName": "[format('kv-{0}-{1}', parameters('name'), parameters('suffix'))]",
+    "aksName": "[format('aks-{0}', parameters('name'))]",
+    "pgName": "[format('psql-{0}-{1}', parameters('name'), parameters('suffix'))]",
+    "dnsZone": "[format('{0}.private.postgres.database.azure.com', parameters('name'))]",
+    "role": {
+      "aksClusterAdmin": "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b",
+      "vaultUser": "4633458b-17de-408a-b874-0445c86b69e6",
+      "cryptoEncryptionUser": "e147488a-f6f5-4113-8e2d-b22465e65bf6",
+      "reader": "acdd72a7-3385-48ef-bd42-f606fba81ae7"
+    },
+    "copy": [
+      {
+        "name": "vaultIpRules",
+        "count": "[length(parameters('apiAllowedCidrs'))]",
+        "input": {
+          "value": "[replace(parameters('apiAllowedCidrs')[copyIndex('vaultIpRules')], '/32', '')]"
+        }
+      }
+    ]
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2024-05-01",
+      "name": "[format('vnet-{0}', parameters('name'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "properties": {
+        "addressSpace": { "addressPrefixes": ["10.40.0.0/16"] },
+        "subnets": [
+          {
+            "name": "snet-aks",
+            "properties": {
+              "addressPrefix": "10.40.0.0/20",
+              "serviceEndpoints": [{ "service": "Microsoft.KeyVault" }]
+            }
+          },
+          {
+            "name": "snet-postgres",
+            "properties": {
+              "addressPrefix": "10.40.16.0/24",
+              "serviceEndpoints": [{ "service": "Microsoft.Storage" }],
+              "delegations": [
+                {
+                  "name": "postgres",
+                  "properties": { "serviceName": "Microsoft.DBforPostgreSQL/flexibleServers" }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/privateDnsZones",
+      "apiVersion": "2024-06-01",
+      "name": "[variables('dnsZone')]",
+      "location": "global",
+      "tags": "[variables('tags')]"
+    },
+    {
+      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+      "apiVersion": "2024-06-01",
+      "name": "[format('{0}/link-{1}', variables('dnsZone'), parameters('name'))]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZone'))]",
+        "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-{0}', parameters('name')))]"
+      ],
+      "properties": {
+        "registrationEnabled": false,
+        "virtualNetwork": {
+          "id": "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-{0}', parameters('name')))]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2024-11-01",
+      "name": "[variables('vaultName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/privateDnsZones/virtualNetworkLinks', variables('dnsZone'), format('link-{0}', parameters('name')))]"
+      ],
+      "properties": {
+        "tenantId": "[subscription().tenantId]",
+        "sku": { "family": "A", "name": "standard" },
+        "enableRbacAuthorization": true,
+        "enablePurgeProtection": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 90,
+        "networkAcls": {
+          "defaultAction": "Deny",
+          "bypass": "AzureServices",
+          "ipRules": "[variables('vaultIpRules')]",
+          "virtualNetworkRules": [
+            {
+              "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', format('vnet-{0}', parameters('name')), 'snet-aks')]"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults/keys",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/aks-disks', variables('vaultName'))]",
+      "dependsOn": ["[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"],
+      "properties": {
+        "kty": "RSA",
+        "keySize": 3072,
+        "keyOps": ["wrapKey", "unwrapKey"],
+        "attributes": { "enabled": true, "exp": "[parameters('diskKeyExpiration')]" },
+        "rotationPolicy": {
+          "attributes": { "expiryTime": "P2Y" },
+          "lifetimeActions": [
+            { "action": { "type": "rotate" }, "trigger": { "timeAfterCreate": "P1Y" } },
+            { "action": { "type": "notify" }, "trigger": { "timeBeforeExpiry": "P30D" } }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('vaultName'), items(parameters('secrets'))[copyIndex()].key)]",
+      "copy": { "name": "secrets", "count": "[length(items(parameters('secrets')))]" },
+      "dependsOn": ["[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"],
+      "properties": { "value": "[items(parameters('secrets'))[copyIndex()].value]" }
+    },
+    {
+      "type": "Microsoft.Compute/diskEncryptionSets",
+      "apiVersion": "2024-03-02",
+      "name": "[format('des-{0}', parameters('name'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "identity": { "type": "SystemAssigned" },
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'aks-disks')]"
+      ],
+      "properties": {
+        "encryptionType": "EncryptionAtRestWithCustomerKey",
+        "rotationToLatestKeyVersionEnabled": true,
+        "activeKey": {
+          "keyUrl": "[reference(resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'aks-disks'), '2024-11-01').keyUriWithVersion]",
+          "sourceVault": {
+            "id": "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.KeyVault/vaults/{0}', variables('vaultName'))]",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), 'des', variables('role').cryptoEncryptionUser)]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Compute/diskEncryptionSets', format('des-{0}', parameters('name')))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('role').cryptoEncryptionUser)]",
+        "principalId": "[reference(resourceId('Microsoft.Compute/diskEncryptionSets', format('des-{0}', parameters('name'))), '2024-03-02', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.ContainerService/managedClusters",
+      "apiVersion": "2025-05-01",
+      "name": "[variables('aksName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "sku": { "name": "Base", "tier": "Free" },
+      "identity": { "type": "SystemAssigned" },
+      "dependsOn": [
+        "[extensionResourceId(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), 'des', variables('role').cryptoEncryptionUser))]"
+      ],
+      "properties": {
+        "dnsPrefix": "[parameters('name')]",
+        "autoUpgradeProfile": { "upgradeChannel": "patch", "nodeOSUpgradeChannel": "NodeImage" },
+        "oidcIssuerProfile": { "enabled": true },
+        "securityProfile": { "workloadIdentity": { "enabled": true } },
+        "disableLocalAccounts": true,
+        "addonProfiles": { "azurepolicy": { "enabled": true } },
+        "diskEncryptionSetID": "[resourceId('Microsoft.Compute/diskEncryptionSets', format('des-{0}', parameters('name')))]",
+        "apiServerAccessProfile": { "authorizedIPRanges": "[parameters('apiAllowedCidrs')]" },
+        "agentPoolProfiles": [
+          {
+            "name": "system",
+            "mode": "System",
+            "osType": "Linux",
+            "vmSize": "[parameters('nodeVmSize')]",
+            "vnetSubnetID": "[resourceId('Microsoft.Network/virtualNetworks/subnets', format('vnet-{0}', parameters('name')), 'snet-aks')]",
+            "enableAutoScaling": true,
+            "count": 2,
+            "minCount": 2,
+            "maxCount": 4,
+            "upgradeSettings": { "maxSurge": "33%" }
+          }
+        ],
+        "networkProfile": {
+          "networkPlugin": "azure",
+          "networkPluginMode": "overlay",
+          "networkDataplane": "cilium",
+          "networkPolicy": "cilium",
+          "loadBalancerSku": "standard"
+        },
+        "aadProfile": {
+          "managed": true,
+          "enableAzureRBAC": true,
+          "tenantID": "[subscription().tenantId]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.Compute/diskEncryptionSets/{0}', format('des-{0}', parameters('name')))]",
+      "name": "[guid(resourceId('Microsoft.Compute/diskEncryptionSets', format('des-{0}', parameters('name'))), 'aks', variables('role').reader)]",
+      "dependsOn": [
+        "[resourceId('Microsoft.ContainerService/managedClusters', variables('aksName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('role').reader)]",
+        "principalId": "[reference(resourceId('Microsoft.ContainerService/managedClusters', variables('aksName')), '2025-05-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.ContainerService/managedClusters/{0}', variables('aksName'))]",
+      "name": "[guid(resourceId('Microsoft.ContainerService/managedClusters', variables('aksName')), parameters('deployerObjectId'), variables('role').aksClusterAdmin)]",
+      "dependsOn": [
+        "[resourceId('Microsoft.ContainerService/managedClusters', variables('aksName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('role').aksClusterAdmin)]",
+        "principalId": "[parameters('deployerObjectId')]",
+        "principalType": "[parameters('deployerType')]"
+      }
+    },
+    {
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers",
+      "apiVersion": "2025-08-01",
+      "name": "[variables('pgName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "sku": { "name": "Standard_B1ms", "tier": "Burstable" },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/privateDnsZones/virtualNetworkLinks', variables('dnsZone'), format('link-{0}', parameters('name')))]"
+      ],
+      "properties": {
+        "version": "[parameters('postgresMajor')]",
+        "administratorLogin": "zero7admin",
+        "administratorLoginPassword": "[parameters('dbAdminPassword')]",
+        "availabilityZone": "1",
+        "storage": { "storageSizeGB": 32, "autoGrow": "Enabled" },
+        "backup": { "backupRetentionDays": 7, "geoRedundantBackup": "Disabled" },
+        "highAvailability": { "mode": "Disabled" },
+        "network": {
+          "publicNetworkAccess": "Disabled",
+          "delegatedSubnetResourceId": "[resourceId('Microsoft.Network/virtualNetworks/subnets', format('vnet-{0}', parameters('name')), 'snet-postgres')]",
+          "privateDnsZoneArmResourceId": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZone'))]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers/configurations",
+      "apiVersion": "2025-08-01",
+      "name": "[format('{0}/{1}', variables('pgName'), createArray('require_secure_transport', 'log_connections', 'log_checkpoints')[copyIndex()])]",
+      "copy": { "name": "pgSettings", "count": 3, "mode": "serial", "batchSize": 1 },
+      "dependsOn": [
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgName'))]"
+      ],
+      "properties": { "value": "on", "source": "user-override" }
+    },
+    {
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2024-11-30",
+      "name": "[format('id-{0}-eso', parameters('name'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]"
+    },
+    {
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+      "apiVersion": "2024-11-30",
+      "name": "[format('id-{0}-eso/external-secrets', parameters('name'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-{0}-eso', parameters('name')))]",
+        "[resourceId('Microsoft.ContainerService/managedClusters', variables('aksName'))]"
+      ],
+      "properties": {
+        "issuer": "[reference(resourceId('Microsoft.ContainerService/managedClusters', variables('aksName')), '2025-05-01').oidcIssuerProfile.issuerURL]",
+        "subject": "system:serviceaccount:external-secrets:external-secrets",
+        "audiences": ["api://AzureADTokenExchange"]
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.KeyVault/vaults/{0}', variables('vaultName'))]",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), 'eso', variables('role').vaultUser)]",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]",
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-{0}-eso', parameters('name')))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('role').vaultUser)]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-{0}-eso', parameters('name'))), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    }
+  ],
+  "outputs": {
+    "clusterName": { "type": "string", "value": "[variables('aksName')]" },
+    "postgresFqdn": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgName')), '2025-08-01').fullyQualifiedDomainName]"
+    },
+    "keyVaultUri": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), '2024-11-01').vaultUri]"
+    },
+    "esoClientId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-{0}-eso', parameters('name'))), '2024-11-30').clientId]"
+    }
+  }
+}

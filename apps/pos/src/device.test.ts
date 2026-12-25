@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { deviceToken } from './pos.controller.js';
-import { normalisePairingCode } from './pos.service.js';
 
 describe('device binding', () => {
   it('reads the device token from the cookie header only', () => {
@@ -9,9 +8,5 @@ describe('device binding', () => {
     expect(deviceToken('zero7_pos_device=')).toBeUndefined();
     expect(deviceToken(undefined)).toBeUndefined();
     expect(deviceToken('xzero7_pos_device=abc')).toBeUndefined();
-  });
-
-  it('accepts pairing codes typed in lower case or with separators', () => {
-    expect(normalisePairingCode(' abcd-efgh 23 ')).toBe('ABCDEFGH23');
   });
 });

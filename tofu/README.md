@@ -13,6 +13,10 @@ application is rolled out the same way everywhere with `zero7ctl deploy <target>
 
 ¹ Azure Blob does not speak S3. SeaweedFS (Apache-2.0) in the cluster keeps the app portable.
 
+**Azure without tofu:** `zero7ctl azure setup` creates the same resources from an ARM template
+(`go/internal/azure/zero7.json`) through the Azure SDK, with the state in Azure. The two definitions
+describe one infrastructure: a change to `tofu/azure` belongs into `zero7.json` as well, and back.
+
 All stacks store the secrets under **the same names** (`zero7-db-password`, `zero7-cookie-secret`,
 `zero7-inventory-db-password`, …). Switching clouds therefore only changes the
 `ClusterSecretStore` in the overlay.

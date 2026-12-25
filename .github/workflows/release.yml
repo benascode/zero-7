@@ -26,8 +26,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  KUBECTL_VERSION: v1.37.4
-  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
   DOCKER_BUILD_RECORD_UPLOAD: 'false'
 
 jobs:
@@ -64,11 +62,6 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
-      - name: Install kubectl
-        run: |
-          curl -fsSLo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/kubectl"
       - name: Build zero7ctl
         run: go -C go build -o "$RUNNER_TEMP/zero7ctl" ./cmd/zero7ctl
       # cosign reads the image signatures from GHCR with this login.
@@ -100,7 +93,7 @@ jobs:
           fi
       - name: Render the release (signatures checked, digests pinned)
         run: >-
-          "$RUNNER_TEMP/zero7ctl" gitops "$TARGET" --tag "$TAG" --kubectl "$RUNNER_TEMP/kubectl"
+          "$RUNNER_TEMP/zero7ctl" gitops "$TARGET" --tag "$TAG"
           --root "$RUNNER_TEMP/source" --out "$RUNNER_TEMP/release"
       - name: Push to gitops/${{ inputs.target }}
         env:

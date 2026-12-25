@@ -1,3 +1,4 @@
+import { extractPairingCode } from '@zero7/shared';
 import type { ManagedRegister } from './api/pos';
 import type { MessageKey } from './translate';
 
@@ -13,6 +14,11 @@ export function pairingTime(expiresAt: string, tag = 'de-CH'): string {
     minute: '2-digit',
     timeZone: 'Europe/Zurich',
   }).format(new Date(expiresAt));
+}
+
+/** The pairing code in a pasted text (as the pos service reads it), else the text as typed. */
+export function pairingCodeFrom(text: string): string {
+  return extractPairingCode(text) ?? text.trim();
 }
 
 /** Only one central register (cash drawer) per store: the service refuses a second one. */
