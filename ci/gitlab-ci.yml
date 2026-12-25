@@ -28,8 +28,6 @@ variables:
   PNPM_VERSION: 12.30.1
   GOVULNCHECK_VERSION: v1.11.0
   KUBECONFORM_VERSION: v0.8.0
-  KUBECTL_VERSION: v1.37.4
-  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
   # No telemetry to third parties
   TURBO_TELEMETRY_DISABLED: '1'
   NEXT_TELEMETRY_DISABLED: '1'
@@ -124,15 +122,12 @@ manifests:
   stage: test
   needs: []
   script:
-    - curl -fsSLo /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-    - echo "${KUBECTL_SHA256}  /tmp/kubectl" | sha256sum -c -
-    - chmod +x /tmp/kubectl
     - go -C go build -o /tmp/zero7ctl ./cmd/zero7ctl
     - for example in kubernetes/overlays/*/*.env.example; do cp "$example" "${example%.example}"; done
     - |
       for target in aws azure gcp openshift; do
         echo "== $target"
-        /tmp/zero7ctl render "$target" --tag ci --kubectl /tmp/kubectl > "/tmp/$target.yml"
+        /tmp/zero7ctl render "$target" --tag ci > "/tmp/$target.yml"
         go -C go run "github.com/yannh/kubeconform/cmd/kubeconform@${KUBECONFORM_VERSION}" \
           -strict -summary -kubernetes-version 1.37.4 \
           -schema-location default \

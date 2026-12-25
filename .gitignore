@@ -22,6 +22,7 @@ apps/api/static/email/
 
 # Kubernetes (OpenShift overlay): local secret files
 kubernetes/overlays/*/secrets.env
+kubernetes/overlays/*/secrets.env.previous
 kubernetes/overlays/*/s3.env
 kubernetes/overlays/*/inventory.env
 kubernetes/overlays/*/notification.env
@@ -30,6 +31,7 @@ kubernetes/overlays/*/smtp.env
 kubernetes/overlays/*/db-admin.env
 # Working folder of zero7ctl openshift setup (manifests and secrets)
 zero7-openshift/
+zero7-azure/
 
 # OpenTofu / Terraform (.terraform.lock.hcl stays committed)
 .terraform/

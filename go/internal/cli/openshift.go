@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/benascode/zero-7/go/internal/bundle"
 	"github.com/benascode/zero-7/go/internal/deploy"
@@ -30,13 +31,13 @@ type openshiftOptions struct {
 	appuio                      string // auto, yes, no
 	yes, sample                 bool
 	// Own copies of the shared deploy flags: flags write their defaults when they are registered.
-	kubectl, context, tag, registry, cosign, docker string
-	timeout                                         time.Duration
+	context, tag, registry, cosign, docker string
+	timeout                                time.Duration
 }
 
 // apply hands the cluster flags to the shared options.
 func (oo *openshiftOptions) apply(o *options) {
-	o.kubectl, o.context, o.tag, o.registry, o.cosign, o.docker = oo.kubectl, oo.context, oo.tag, oo.registry, oo.cosign, oo.docker
+	o.context, o.tag, o.registry, o.cosign, o.docker = oo.context, oo.tag, oo.registry, oo.cosign, oo.docker
 	o.timeout = oo.timeout
 }
 
@@ -48,22 +49,17 @@ const openshiftDir = "zero7-openshift"
 // overlayDir is the overlay openshift setup writes inside the working folder.
 var overlayDir = filepath.Join("kubernetes", "overlays", "openshift")
 
-// Replaced in tests.
-var (
-	waitInterval = 3 * time.Second
-	// populateIn runs the base data step in the api pod of the cluster.
-	populateIn = func(ctx context.Context, run deploy.Runner, kubectl, kubeContext string) error {
-		args := []string{"exec", "-n", deploy.Namespace, "deploy/zero7-api", "--", "/nodejs/bin/node", "dist/scripts/populate.js"}
-		if kubeContext != "" {
-			args = append([]string{"--context", kubeContext}, args...)
-		}
-		out, err := run.Run(ctx, deploy.Cmd{Name: kubectl, Args: args, Quiet: true})
-		if err != nil {
-			return fmt.Errorf("populate: %w\n%s", err, out)
-		}
-		return nil
+// waitInterval is the pause between cluster checks; replaced in tests.
+var waitInterval = 3 * time.Second
+
+// populateIn runs the base data step in the api pod of the cluster.
+func populateIn(ctx context.Context, c cluster) error {
+	out, err := c.Exec(ctx, deploy.Namespace, "zero7-api", []string{"/nodejs/bin/node", "dist/scripts/populate.js"})
+	if err != nil {
+		return fmt.Errorf("populate: %w\n%s", err, out)
 	}
-)
+	return nil
+}
 
 func newOpenShiftCmd(o *options, in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobra.Command {
 	oo := &openshiftOptions{}
@@ -71,7 +67,7 @@ func newOpenShiftCmd(o *options, in *bufio.Reader, interactive bool, stdout, std
 	setupCmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Everything in one step: settings, secrets, namespace, signed release, base data and sample stock",
-		Long: "Signs in with the current oc login. Asks for store name, e-mail and domain, writes the manifests\n" +
+		Long: "Uses the login of zero7ctl openshift login (else the current kubeconfig). Asks for store name, e-mail and domain, writes the manifests\n" +
 			"and new secrets to ./" + openshiftDir + " (kept: run setup again to update), creates the namespace\n" +
 			deploy.Namespace + ", deploys the release of this zero7ctl and loads the base data and the sample stock.\n" +
 			"PostgreSQL: CloudNativePG when its operator is installed, else a StatefulSet. APPUiO Cloud (found by\n" +
@@ -94,7 +90,6 @@ func newOpenShiftCmd(o *options, in *bufio.Reader, interactive bool, stdout, std
 	f.StringVar(&oo.appuio, "appuio", "auto", "components for APPUiO Cloud's quota: auto, yes or no")
 	f.BoolVar(&oo.sample, "sample", true, "import the fictional sample stock")
 	f.BoolVarP(&oo.yes, "yes", "y", false, "take the flags as they are, ask nothing")
-	f.StringVar(&oo.kubectl, "kubectl", "oc", "OpenShift CLI (oc; uses oc whoami and projects)")
 	f.StringVar(&oo.context, "context", "", "kubeconfig context (default: current)")
 	f.StringVar(&oo.tag, "tag", "", "image tag to deploy (default: the release of this zero7ctl)")
 	f.StringVar(&oo.registry, "registry", deploy.DefaultRegistry, "image registry and path")
@@ -111,24 +106,30 @@ func newOpenShiftCmd(o *options, in *bufio.Reader, interactive bool, stdout, std
 			if !yes && !interactive {
 				return errors.New("not on a terminal: confirm with --yes")
 			}
-			o.kubectl, o.context = oo.kubectl, oo.context
-			return runOpenShiftTeardown(c.Context(), o, oo, in, !yes, stdout, stderr)
+			o.context = oo.context
+			return runOpenShiftTeardown(c.Context(), o, oo, in, !yes, stdout)
 		},
 	}
 	teardownCmd.Flags().StringVar(&oo.dir, "dir", openshiftDir, "working folder of openshift setup")
 	teardownCmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
-	teardownCmd.Flags().StringVar(&oo.kubectl, "kubectl", "oc", "OpenShift CLI (oc; uses oc whoami and projects)")
 	teardownCmd.Flags().StringVar(&oo.context, "context", "", "kubeconfig context (default: current)")
-	cmd.AddCommand(setupCmd, teardownCmd)
+	cmd.AddCommand(setupCmd, teardownCmd, newOpenShiftLoginCmd(in, interactive, stdout),
+		newOpenShiftLogoutCmd(stdout), newOpenShiftPasswordCmd(oo, stdout))
 	return cmd
 }
 
-// kube runs oc/kubectl with the chosen context.
-func kube(ctx context.Context, o *options, run deploy.Runner, args ...string) ([]byte, error) {
-	if o.context != "" {
-		args = append([]string{"--context", o.context}, args...)
+// signIn opens the cluster and prints who is signed in where.
+func signIn(ctx context.Context, target, kubeContext string, stdout io.Writer) (cluster, error) {
+	c, err := connect(target, kubeContext)
+	if err != nil {
+		return nil, err
 	}
-	return run.Run(ctx, deploy.Cmd{Name: o.kubectl, Args: args, Quiet: true})
+	user, err := c.WhoAmI(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cluster %s: %w (sign in again: zero7ctl %s login)", c.Host(), err, target)
+	}
+	fmt.Fprintf(stdout, "cluster %s as %s\n", c.Host(), user)
+	return c, nil
 }
 
 func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in *bufio.Reader, ask bool, stdout, stderr io.Writer) error {
@@ -138,22 +139,25 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 		}
 		o.tag = Commit
 	}
-	run := runner(stderr)
-	user, err := kube(ctx, o, run, "whoami")
-	if err != nil {
-		return fmt.Errorf("not signed in to a cluster: oc login first (%w)", err)
-	}
-	server, err := kube(ctx, o, run, "whoami", "--show-server")
+	c, err := signIn(ctx, "openshift", o.context, stdout)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "cluster %s as %s\n", strings.TrimSpace(string(server)), strings.TrimSpace(string(user)))
+	server := c.Host()
 	dir, err := filepath.Abs(oo.dir)
 	if err != nil {
 		return err
 	}
 	overlay := filepath.Join(dir, overlayDir)
-	saved, _ := deploy.ReadEnv(filepath.Join(overlay, "setup.env"))
+	saved, err := deploy.ReadEnv(filepath.Join(overlay, "setup.env"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Its secrets belong to the cluster of the first run: never into another one.
+	if saved["CLUSTER"] != "" && saved["CLUSTER"] != c.Host() {
+		return fmt.Errorf("%s was set up on %s, signed in to %s: sign in to that cluster, or give another --dir",
+			dir, saved["CLUSTER"], c.Host())
+	}
 	// A second run keeps the answers of the first (flags win).
 	for k, v := range map[string]*string{"STORE_LEGAL_NAME": &oo.name, "STORE_EMAIL": &oo.email, "SHOP_HOST": &oo.shop,
 		"API_HOST": &oo.api, "POS_HOST": &oo.pos, "DATABASE": &oo.database, "APPUIO": &oo.appuio} {
@@ -164,13 +168,13 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 			*v = saved[k]
 		}
 	}
-	// An error is no installation: without the namespace, APPUiO answers forbidden.
-	installed, err := kube(ctx, o, run, "get", "deployment", "zero7-api", "-n", deploy.Namespace, "--ignore-not-found", "-o", "name")
-	running := err == nil && strings.TrimSpace(string(installed)) != ""
+	// Forbidden is no installation: without the namespace, APPUiO answers forbidden.
+	_, running, err := c.Get(ctx, gvrDeployment, deploy.Namespace, "zero7-api")
+	if err != nil {
+		return err
+	}
 	if oo.domain == "" && oo.shop == "" {
-		if out, err := kube(ctx, o, run, "get", "ingresses.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}"); err == nil {
-			oo.domain = strings.TrimSpace(string(out))
-		}
+		oo.domain = routeDomain(ctx, c)
 	}
 	if ask {
 		fmt.Fprintln(stdout, "New installation in", dir, "(Enter keeps the value in brackets)")
@@ -195,7 +199,7 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 	if strings.TrimSpace(oo.name) == "" {
 		return errors.New("the store name is required")
 	}
-	db, err := oo.chooseDatabase(ctx, o, run)
+	db, err := oo.chooseDatabase(ctx, c, stdout)
 	if err != nil {
 		return err
 	}
@@ -208,7 +212,7 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 			}
 		}
 	}
-	appuio := oo.appuio == "yes" || oo.appuio == "auto" && strings.Contains(string(server), "appuio.cloud")
+	appuio := oo.appuio == "yes" || oo.appuio == "auto" && strings.Contains(server, "appuio.cloud")
 	fmt.Fprintf(stdout, "hosts: %s, %s, %s · database: %s · APPUiO quota: %v\n", oo.shop, oo.api, oo.pos, db, appuio)
 
 	// Only a new or an own working folder: teardown deletes the folder it marks.
@@ -234,7 +238,7 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 	var setup strings.Builder
 	for _, kv := range [][2]string{{"STORE_LEGAL_NAME", strings.TrimSpace(oo.name)}, {"STORE_EMAIL", oo.email},
 		{"SHOP_HOST", oo.shop}, {"API_HOST", oo.api}, {"POS_HOST", oo.pos}, {"DATABASE", db},
-		{"APPUIO", map[bool]string{true: "yes", false: "no"}[appuio]}} {
+		{"APPUIO", map[bool]string{true: "yes", false: "no"}[appuio]}, {"CLUSTER", c.Host()}} {
 		line, err := deploy.EnvLine(kv[0], kv[1])
 		if err != nil {
 			return err
@@ -247,10 +251,11 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 	}
 	fmt.Fprintln(stdout, "-> manifests and secrets written to", dir)
 
-	if err := ensureNamespace(ctx, o, run, stdout); err != nil {
+	if err := ensureNamespace(ctx, c, stdout); err != nil {
 		return err
 	}
-	o.root = dir
+	// The cluster checked above: a changed kubeconfig cannot redirect the deploy.
+	o.root, o.cluster = dir, c
 	if o.timeout == 0 {
 		o.timeout = 15 * time.Minute
 		if appuio {
@@ -262,29 +267,46 @@ func runOpenShiftSetup(ctx context.Context, o *options, oo *openshiftOptions, in
 		return err
 	}
 	// The password goes to the API host only when the cluster's router gave it to this installation.
-	if err := routeAdmitted(ctx, o, run, "zero7-api", oo.api); err != nil {
+	if err := routeAdmitted(ctx, c, "zero7-api", oo.api); err != nil {
 		return err
 	}
 	apiURL := "https://" + oo.api
-	if err := clusterSeed(ctx, o, run, apiURL, "superadmin", secrets["SUPERADMIN_PASSWORD"], oo.sample, stdout, stderr); err != nil {
+	if err := clusterSeed(ctx, c, apiURL, "superadmin", secrets["SUPERADMIN_PASSWORD"], oo.sample, stdout); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "Shop:      https://%s\nTill:      https://%s\nDashboard: https://%s/dashboard/\n", oo.shop, oo.pos, oo.api)
-	fmt.Fprintf(stdout, "superadmin password: SUPERADMIN_PASSWORD in %s (keep the folder: it holds the secrets)\n",
-		filepath.Join(overlay, "secrets.env"))
+	fmt.Fprintln(stdout, "Sign in as superadmin: zero7ctl openshift password copies the password (keep the folder", dir+": it holds the secrets)")
 	return nil
 }
 
 // routeAdmitted waits until the router has admitted the Route: a host claimed by another
 // namespace first stays with that one.
-func routeAdmitted(ctx context.Context, o *options, run deploy.Runner, name, host string) error {
+func routeAdmitted(ctx context.Context, c cluster, name, host string) error {
 	var status string
 	for i := 0; i < 40; i++ {
-		out, err := kube(ctx, o, run, "get", "route", name, "-n", deploy.Namespace, "-o",
-			`jsonpath={range .status.ingress[*]}{.host}={.conditions[?(@.type=="Admitted")].status}{"\n"}{end}`)
-		status = strings.TrimSpace(string(out))
-		lines := strings.Fields(status)
-		if err == nil && len(lines) > 0 && !slices.ContainsFunc(lines, func(l string) bool { return l != host+"=True" }) {
+		obj, ok, err := c.Get(ctx, gvrRoute, deploy.Namespace, name)
+		if err != nil {
+			return err
+		}
+		var lines []string
+		if ok {
+			ingress, _, _ := unstructured.NestedSlice(obj.Object, "status", "ingress")
+			for _, in := range ingress {
+				m, _ := in.(map[string]any)
+				h, _, _ := unstructured.NestedString(m, "host")
+				admitted := ""
+				conds, _, _ := unstructured.NestedSlice(m, "conditions")
+				for _, cond := range conds {
+					cm, _ := cond.(map[string]any)
+					if cm["type"] == "Admitted" {
+						admitted, _ = cm["status"].(string)
+					}
+				}
+				lines = append(lines, h+"="+admitted)
+			}
+		}
+		status = strings.Join(lines, " ")
+		if len(lines) > 0 && !slices.ContainsFunc(lines, func(l string) bool { return l != host+"=True" }) {
 			return nil
 		}
 		if strings.Contains(status, "=False") {
@@ -325,14 +347,20 @@ func (oo *openshiftOptions) hosts() error {
 	return nil
 }
 
-func (oo *openshiftOptions) chooseDatabase(ctx context.Context, o *options, run deploy.Runner) (string, error) {
+func (oo *openshiftOptions) chooseDatabase(ctx context.Context, c cluster, stdout io.Writer) (string, error) {
 	switch oo.database {
 	case "cloudnative-pg", "postgres-statefulset":
 		return oo.database, nil
 	case "auto":
-		if _, err := kube(ctx, o, run, "get", "crd", "clusters.postgresql.cnpg.io", "-o", "name"); err == nil {
+		// Not visible is the same as not installed: the user cannot create its clusters either.
+		_, ok, err := c.Get(ctx, gvrCRD, "", "clusters.postgresql.cnpg.io")
+		if err != nil {
+			return "", err
+		}
+		if ok {
 			return "cloudnative-pg", nil
 		}
+		fmt.Fprintln(stdout, "-> CloudNativePG not visible: PostgreSQL as a StatefulSet")
 		return "postgres-statefulset", nil
 	}
 	return "", fmt.Errorf("--database %q: auto, cloudnative-pg or postgres-statefulset", oo.database)
@@ -521,17 +549,18 @@ patches:
 
 // ensureNamespace creates the namespace with create (APPUiO refuses server-side apply of a
 // namespace) and waits until the rights in it arrive.
-func ensureNamespace(ctx context.Context, o *options, run deploy.Runner, stdout io.Writer) error {
-	if _, err := kube(ctx, o, run, "get", "namespace", deploy.Namespace, "-o", "name"); err != nil {
+func ensureNamespace(ctx context.Context, c cluster, stdout io.Writer) error {
+	if _, ok, err := c.Get(ctx, gvrNamespace, "", deploy.Namespace); err != nil {
+		return err
+	} else if !ok {
 		fmt.Fprintln(stdout, "-> creating namespace", deploy.Namespace)
-		if out, err := kube(ctx, o, run, "create", "namespace", deploy.Namespace); err != nil {
-			return fmt.Errorf("create namespace %s: %w %s", deploy.Namespace, err, out)
+		if err := c.CreateNamespace(ctx, deploy.Namespace); err != nil {
+			return fmt.Errorf("create namespace %s: %w", deploy.Namespace, err)
 		}
 	}
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
-		out, err := kube(ctx, o, run, "auth", "can-i", "create", "deployments", "-n", deploy.Namespace)
-		if err == nil && strings.TrimSpace(string(out)) == "yes" {
+		if ok, err := c.CanI(ctx, "create", "apps", "deployments", deploy.Namespace); err == nil && ok {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -545,19 +574,27 @@ func ensureNamespace(ctx context.Context, o *options, run deploy.Runner, stdout 
 	}
 }
 
-func runOpenShiftTeardown(ctx context.Context, o *options, oo *openshiftOptions, in *bufio.Reader, ask bool, stdout, stderr io.Writer) error {
-	run := runner(stderr)
+func runOpenShiftTeardown(ctx context.Context, o *options, oo *openshiftOptions, in *bufio.Reader, ask bool, stdout io.Writer) error {
 	dir, err := filepath.Abs(oo.dir)
 	if err != nil {
 		return err
 	}
-	server, err := kube(ctx, o, run, "whoami", "--show-server")
+	c, err := signIn(ctx, "openshift", o.context, stdout)
 	if err != nil {
-		return fmt.Errorf("not signed in to a cluster: oc login first (%w)", err)
+		return err
+	}
+	// The namespace of this working folder's cluster only.
+	saved, err := deploy.ReadEnv(filepath.Join(dir, overlayDir, "setup.env"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if saved["CLUSTER"] != "" && saved["CLUSTER"] != c.Host() {
+		return fmt.Errorf("%s was set up on %s, signed in to %s: sign in to that cluster (zero7ctl openshift login)",
+			dir, saved["CLUSTER"], c.Host())
 	}
 	if ask {
 		fmt.Fprintf(stdout, "This deletes the namespace %s on %s with all data (orders, products, receipts)\nand the folder %s with its secrets.\n",
-			deploy.Namespace, strings.TrimSpace(string(server)), dir)
+			deploy.Namespace, c.Host(), dir)
 		answer, err := askLine(ctx, in, stdout, "Type delete to go on")
 		if err != nil {
 			return err
@@ -566,23 +603,14 @@ func runOpenShiftTeardown(ctx context.Context, o *options, oo *openshiftOptions,
 			return errors.New("nothing deleted")
 		}
 	}
-	if out, err := kube(ctx, o, run, "delete", "namespace", deploy.Namespace, "--wait=false", "--ignore-not-found"); err != nil {
-		return fmt.Errorf("delete namespace %s: %w %s", deploy.Namespace, err, out)
+	if err := c.DeleteNamespace(ctx, deploy.Namespace); err != nil {
+		return fmt.Errorf("delete namespace %s: %w", deploy.Namespace, err)
 	}
 	fmt.Fprintln(stdout, "-> namespace", deploy.Namespace, "is being deleted")
-	// No watch. On OpenShift a project's rights go with it (get namespace is then forbidden):
-	// gone is "not found", or no longer in the list of the user's projects.
 	deadline := time.Now().Add(10 * time.Minute)
 	for {
-		out, err := kube(ctx, o, run, "get", "namespace", deploy.Namespace, "--ignore-not-found", "-o", "name")
-		if err == nil && strings.TrimSpace(string(out)) == "" {
+		if gone, err := c.NamespaceGone(ctx, deploy.Namespace); err == nil && gone {
 			break
-		}
-		if err != nil {
-			if projects, perr := kube(ctx, o, run, "get", "projects", "-o", "name"); perr == nil &&
-				!slices.Contains(strings.Fields(string(projects)), "project.project.openshift.io/"+deploy.Namespace) {
-				break
-			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("namespace %s is still terminating after 10 minutes: the folder %s stays; run teardown again later",
@@ -610,9 +638,9 @@ func runOpenShiftTeardown(ctx context.Context, o *options, oo *openshiftOptions,
 }
 
 // clusterSeed loads the base data in the api pod and, with sample, the sample stock through the API.
-func clusterSeed(ctx context.Context, o *options, run deploy.Runner, apiURL, user, password string, sample bool, stdout, stderr io.Writer) error {
+func clusterSeed(ctx context.Context, c cluster, apiURL, user, password string, sample bool, stdout io.Writer) error {
 	fmt.Fprintln(stdout, "-> base data (populate)")
-	if err := populateIn(ctx, run, o.kubectl, o.context); err != nil {
+	if err := populateIn(ctx, c); err != nil {
 		return err
 	}
 	if !sample {
@@ -621,7 +649,7 @@ func clusterSeed(ctx context.Context, o *options, run deploy.Runner, apiURL, use
 	if password == "" {
 		return fmt.Errorf("set %s to the password of %s", passwordEnv, user)
 	}
-	c := &stock.Client{APIURL: apiURL, HTTP: &http.Client{Transport: httpx.Transport("", false), Timeout: time.Minute,
+	sc := &stock.Client{APIURL: apiURL, HTTP: &http.Client{Transport: httpx.Transport("", false), Timeout: time.Minute,
 		CheckRedirect: stock.NoRedirects}, Interval: 100 * time.Millisecond}
 	if err := stock.CheckURL(apiURL); err != nil {
 		return err
@@ -629,7 +657,7 @@ func clusterSeed(ctx context.Context, o *options, run deploy.Runner, apiURL, use
 	// The routes may need a moment after the rollout.
 	var err error
 	for i := 0; i < 20; i++ {
-		if err = c.Login(ctx, user, password); err == nil {
+		if err = sc.Login(ctx, user, password); err == nil {
 			break
 		}
 		select {
@@ -641,18 +669,19 @@ func clusterSeed(ctx context.Context, o *options, run deploy.Runner, apiURL, use
 	if err != nil {
 		return err
 	}
-	defer c.Logout(context.WithoutCancel(ctx))
-	return importSample(ctx, c, stdout, stderr)
+	defer sc.Logout(context.WithoutCancel(ctx))
+	return importSample(ctx, sc, stdout)
 }
 
 // importSample imports the fictional sample stock and releases it to the shop.
-func importSample(ctx context.Context, c *stock.Client, stdout, stderr io.Writer) error {
+func importSample(ctx context.Context, c *stock.Client, stdout io.Writer) error {
 	rows, err := stock.SampleRows()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, "-> sample stock")
-	sum, err := stock.Import(ctx, c, rows, stock.ImportOptions{Reference: "opening-stock:sample", Log: stderr})
+	// The summary below is enough: no line per product.
+	sum, err := stock.Import(ctx, c, rows, stock.ImportOptions{Reference: "opening-stock:sample", Log: io.Discard})
 	if err != nil {
 		return err
 	}
@@ -671,32 +700,35 @@ func importSample(ctx context.Context, c *stock.Client, stdout, stderr io.Writer
 }
 
 // newSeedCmd: base data (and sample stock) of a Kubernetes or OpenShift installation.
-func newSeedCmd(o *options, stdout, stderr io.Writer) *cobra.Command {
+func newSeedCmd(stdout io.Writer) *cobra.Command {
 	var sample bool
-	var kubectl, kubeContext, apiURL, user string
+	var kubeContext, apiURL, user string
 	cmd := &cobra.Command{
 		Use:   "seed <aws|azure|gcp|openshift>",
 		Short: "Load the base data in the cluster; --sample also the fictional sample stock (demo installations)",
-		Long: "Runs populate in the api pod (idempotent) with kubectl or oc. With --sample it imports the sample\n" +
+		Long: "Runs populate in the api pod (idempotent). With --sample it imports the sample\n" +
 			"stock through --api-url and releases it to the shop, signed in as --user with the password from\n" +
 			passwordEnv + ".",
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if _, err := deploy.ParseTarget(args[0]); err != nil || args[0] == string(deploy.Compose) {
+			t, err := deploy.ParseTarget(args[0])
+			if err != nil || t == deploy.Compose {
 				return errors.New("seed a compose stack with zero7ctl compose seed")
 			}
 			if sample && apiURL == "" {
 				return errors.New("--sample needs --api-url")
 			}
-			o.kubectl, o.context = kubectl, kubeContext
-			return clusterSeed(c.Context(), o, runner(stderr), apiURL, user, os.Getenv(passwordEnv), sample, stdout, stderr)
+			cl, err := connect(string(t), kubeContext)
+			if err != nil {
+				return err
+			}
+			return clusterSeed(c.Context(), cl, apiURL, user, os.Getenv(passwordEnv), sample, stdout)
 		},
 	}
 	f := cmd.Flags()
 	f.BoolVar(&sample, "sample", false, "also import and release the fictional sample stock")
 	f.StringVar(&apiURL, "api-url", "", "API base URL, e.g. https://api.example.ch (for --sample)")
 	f.StringVar(&user, "user", "superadmin", "staff user for --sample")
-	f.StringVar(&kubectl, "kubectl", "kubectl", "kubectl or oc binary")
 	f.StringVar(&kubeContext, "context", "", "kubeconfig context (default: current)")
 	return cmd
 }

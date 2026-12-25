@@ -92,10 +92,89 @@ func newUserCmd(o *options, in *bufio.Reader, interactive bool, stdout, stderr i
 	f.StringVar(&s.FirstName, "first-name", "", "first name (required)")
 	f.StringVar(&s.LastName, "last-name", "", "last name (required)")
 	f.StringVar(&s.Role, "role", "verkauf", "role: "+strings.Join(stock.StaffRoles, ", "))
-	f.StringVar(&so.apiURL, "api-url", "", "API base URL of a Kubernetes or OpenShift installation (default: the local compose stack)")
-	f.StringVar(&so.user, "user", "superadmin", "staff user that signs in with --api-url")
-	f.StringVar(&o.docker, "docker", "docker", "docker binary (compose stack)")
-	cmd.AddCommand(addCmd)
+	installFlags := func(c *cobra.Command) {
+		c.Flags().StringVar(&so.apiURL, "api-url", "", "API base URL of a Kubernetes or OpenShift installation (default: the local compose stack)")
+		c.Flags().StringVar(&so.user, "user", "superadmin", "staff user that signs in with --api-url")
+		c.Flags().StringVar(&o.docker, "docker", "docker", "docker binary (compose stack)")
+	}
+	installFlags(addCmd)
+
+	passwordCmd := &cobra.Command{
+		Use:   "password <e-mail>",
+		Short: "Give a staff user a new password (copied to the clipboard, never printed)",
+		Long: "Generates a new password and copies it to the clipboard; " + newUserPasswordEnv + " sets one instead.\n" +
+			"Paste it at once where it goes (a message to the user): the next copy replaces it.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx := c.Context()
+			email := strings.TrimSpace(args[0])
+			pw, generated := os.Getenv(newUserPasswordEnv), false
+			if pw == "" {
+				var err error
+				if pw, err = deploy.Secret(32); err != nil {
+					return err
+				}
+				generated = true
+			}
+			client, err := userClient(ctx, o, so, stderr)
+			if err != nil {
+				return err
+			}
+			defer client.Logout(context.WithoutCancel(ctx))
+			if generated {
+				// Copied first: without a clipboard the old password stays.
+				if err := copyToClipboard(ctx, []byte(pw)); err != nil {
+					return fmt.Errorf("no clipboard (%w): nothing changed; set the password with %s", err, newUserPasswordEnv)
+				}
+			}
+			if err := stock.SetStaffPassword(ctx, client, email, pw); err != nil {
+				return err
+			}
+			if generated {
+				fmt.Fprintf(stdout, "new password of %s copied to the clipboard: paste it now, the next copy replaces it\n", email)
+			} else {
+				fmt.Fprintf(stdout, "password of %s set\n", email)
+			}
+			return nil
+		},
+	}
+	installFlags(passwordCmd)
+
+	var yes bool
+	removeCmd := &cobra.Command{
+		Use:   "remove <e-mail>",
+		Short: "Remove a staff user (the sign-in; orders and receipts keep the name)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx := c.Context()
+			email := strings.TrimSpace(args[0])
+			if !yes {
+				if !interactive {
+					return errors.New("not on a terminal: confirm with --yes")
+				}
+				answer, err := askLine(ctx, in, stdout, "Remove the staff user "+email+"? Type yes")
+				if err != nil {
+					return err
+				}
+				if answer != "yes" {
+					return errors.New("nothing removed")
+				}
+			}
+			client, err := userClient(ctx, o, so, stderr)
+			if err != nil {
+				return err
+			}
+			defer client.Logout(context.WithoutCancel(ctx))
+			if err := stock.RemoveStaff(ctx, client, email); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "staff user %s removed\n", email)
+			return nil
+		},
+	}
+	removeCmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
+	installFlags(removeCmd)
+	cmd.AddCommand(addCmd, passwordCmd, removeCmd)
 	return cmd
 }
 

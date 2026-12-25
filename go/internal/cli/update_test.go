@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -200,5 +201,43 @@ func TestUpdateExplainsAProgramItCannotReplace(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(exe); string(got) != "old" {
 		t.Fatalf("program replaced: %q", got)
+	}
+}
+
+// In a folder of root (read-only here) the verified program goes in with sudo.
+func TestUpdateInstallsWithSudoIntoAReadOnlyFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	exe := fakeReleases(t, "new program", sum("new program"))
+	runner = func(io.Writer) deploy.Runner { return &recorder{} }
+	oldSudo, oldInstall, oldTerm := findSudo, sudoInstall, isTerminal
+	t.Cleanup(func() { findSudo, sudoInstall, isTerminal = oldSudo, oldInstall, oldTerm })
+	findSudo = func() string { return "/usr/bin/sudo" }
+	isTerminal = func(io.Reader) bool { return true }
+	var installed string
+	sudoInstall = func(_ context.Context, src, dst string) error {
+		b, err := os.ReadFile(src)
+		installed = string(b)
+		if dst != exe {
+			t.Errorf("install to %s", dst)
+		}
+		return err
+	}
+	dir := filepath.Dir(exe)
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: a read-only folder for the test
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: the test folder again writable
+	out, errOut, code := run(t, "update", "--no-stack", "--cosign", "/usr/bin/cosign")
+	if code != 0 || installed != "new program" || !strings.Contains(out, "installing with sudo") {
+		t.Fatalf("exit %d, installed %q: %s %s", code, installed, out, errOut)
+	}
+	// Without a terminal (sudo cannot ask): the hint as before.
+	isTerminal = func(io.Reader) bool { return false }
+	installed = ""
+	if _, errOut, code := run(t, "update", "--no-stack", "--force", "--cosign", "/usr/bin/cosign"); code == 0 || installed != "" ||
+		!strings.Contains(errOut, "install command of the README") {
+		t.Errorf("no terminal: exit %d %s", code, errOut)
 	}
 }

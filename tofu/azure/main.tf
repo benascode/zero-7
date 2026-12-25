@@ -388,11 +388,13 @@ locals {
 }
 
 resource "azurerm_key_vault_secret" "app" {
-  for_each     = local.secrets
-  name         = each.key
-  value        = each.value
-  key_vault_id = azurerm_key_vault.main.id
-  depends_on   = [azurerm_role_assignment.deployer_secrets]
+  for_each        = local.secrets
+  name            = each.key
+  value           = each.value
+  content_type    = "text/plain"
+  expiration_date = var.secret_expiration
+  key_vault_id    = azurerm_key_vault.main.id
+  depends_on      = [azurerm_role_assignment.deployer_secrets]
 }
 
 # ------------------------------------------------------------------ Workload Identity for External Secrets

@@ -210,5 +210,14 @@ export function migrations(schema: string): Migration[] {
         `CREATE INDEX "receipt_created" ON "receipt" ("created_at" DESC, "number" DESC)`,
       ],
     },
+    {
+      id: '0009-cash-tendered',
+      // Cash sales: the amount handed over, for the change on the receipt (also after a reload).
+      up: [
+        `ALTER TABLE "receipt" ADD COLUMN "tendered" integer`,
+        `ALTER TABLE "receipt" ADD CONSTRAINT "receipt_tendered_cash"
+          CHECK ("tendered" IS NULL OR ("kind" = 'sale' AND "payment" = 'cash' AND "tendered" >= "payable"))`,
+      ],
+    },
   ];
 }

@@ -28,6 +28,8 @@ export interface Receipt {
   id: string;
   number: string;
   payableRappen: number;
+  /** Cash sales: the amount handed over. */
+  tenderedRappen?: number;
   roundingRappen: number;
   /** Counter-receipts: the payment method the money goes back with. */
   payment?: PaymentMethod;
@@ -104,6 +106,8 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['quantity too high', msg('Menge zu gross')],
   ['receipt total too high', msg('Betrag zu gross')],
   ['pairing code invalid or expired', msg('Code ungültig oder abgelaufen – neuen Code anfordern')],
+  ['cash handed over is less than the amount due', msg('Erhaltener Betrag kleiner als der Betrag')],
+  ['cash handed over is too much', msg('Erhaltener Betrag zu gross')],
   ['a discount needs a reason', msg('Rabatt nur mit Grund')],
   [
     'discount above the limit needs store management',
@@ -326,6 +330,9 @@ export interface ReceiptDocument {
   roundingRappen: number;
   payableRappen: number;
   payment: PaymentMethod;
+  /** Cash sales: the amount handed over and the change. */
+  tenderedRappen?: number;
+  changeRappen?: number;
   /** Counter-receipts of Stripe payments: refund still pending or refused. */
   refund?: 'pending' | 'failed';
   /** Card on a reader: brand, last digits and EMV data for the receipt. */
@@ -429,6 +436,8 @@ export async function createReceipt(input: {
   lines: { variantId: string; quantity: number; discount?: Discount }[];
   discount?: Discount;
   reason?: string;
+  /** Cash: the amount handed over. */
+  tenderedRappen?: number;
 }): Promise<Receipt> {
   const receipt = await call<unknown>('/receipts', { method: 'POST', body: input });
   if (!isReceiptOf(receipt, input.id)) {
@@ -444,7 +453,8 @@ export function isReceiptOf(value: unknown, id: string): value is Receipt {
     r.id === id &&
     typeof r.number === 'string' &&
     Number.isSafeInteger(r.payableRappen) &&
-    Number.isSafeInteger(r.roundingRappen)
+    Number.isSafeInteger(r.roundingRappen) &&
+    (r.tenderedRappen === undefined || Number.isSafeInteger(r.tenderedRappen))
   );
 }
 

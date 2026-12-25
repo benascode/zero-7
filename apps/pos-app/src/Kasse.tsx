@@ -48,9 +48,10 @@ import {
   loadPendingSale,
   type PendingSale,
 } from './pending-sale';
-import { registerKind } from './registers';
+import { pairingCodeFrom, registerKind } from './registers';
 import { isValidGtin } from './scanner';
 import { useScanner } from './use-scanner';
+import { applyUpdate, setIdleCheck, useUpdateReady } from './app-update';
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
 
@@ -119,12 +120,26 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const busy = pending > 0;
   const locked = sale !== null;
   const [loadError, setLoadError] = useState<string | null>(null);
+  const updateWaiting = useUpdateReady();
   const [report, setReport] = useState<ClosingReport | null>(null);
   // Cash sale: the amount handed over is entered before the sale is booked.
   const [cashOpen, setCashOpen] = useState(false);
-  const changeDue = useRef<number | null>(null);
   // Closing as its own step: the expected cash is shown before the drawer is counted.
   const [closing, setClosing] = useState<SessionCash | 'loading' | null>(null);
+  // Between sales: the only moment a new version may reload the till.
+  const betweenSales =
+    lines.length === 0 &&
+    !locked &&
+    !busy &&
+    !cashOpen &&
+    !refundPending &&
+    payment === null &&
+    dialog === null &&
+    closing === null &&
+    shownReceipt === null;
+  const idleNow = useRef(betweenSales);
+  idleNow.current = betweenSales;
+  useEffect(() => setIdleCheck(() => idleNow.current), []);
   const totals = cartTotals(lines, receiptDiscount);
   const total = rappen(totals?.totalRappen ?? 0);
   // A changed sale ends the cash entry, articles in the cart end the closing: their amounts are stale.
@@ -311,7 +326,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
    * the sale itself unlocks it; no answer, a server error or a lost login keep it for a
    * retry with the same id.
    */
-  function pay(payment: PaymentMethod) {
+  function pay(payment: PaymentMethod, tenderedRappen?: number) {
     if (!sessionId || busy) return;
     const current: PendingSale = sale ?? {
       id: crypto.randomUUID(),
@@ -320,6 +335,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       lines,
       ...(receiptDiscount && { discount: receiptDiscount }),
       ...(discounted && { reason: reason.trim() }),
+      ...(tenderedRappen !== undefined && { tenderedRappen }),
     };
     setPending((n) => n + 1);
     claimPendingSale(current)
@@ -357,6 +373,8 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
       })),
       ...(current.discount && { discount: current.discount }),
       ...(current.reason && { reason: current.reason }),
+      ...(current.payment === 'cash' &&
+        current.tenderedRappen !== undefined && { tenderedRappen: current.tenderedRappen }),
     };
   }
 
@@ -479,14 +497,21 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   }
 
   /** The sale is booked: clear the cart and show the receipt. */
-  function done(current: PendingSale, receipt: { number: string; payableRappen: number }) {
+  function done(
+    current: PendingSale,
+    receipt: { number: string; payableRappen: number; tenderedRappen?: number },
+  ) {
     clearPendingSale(current.id);
     setSale(null);
     dispatch({ type: 'clear' });
     resetDiscounts();
     setLastReceipt(receipt.number);
-    const change = current.payment === 'cash' ? changeDue.current : null;
-    changeDue.current = null;
+    // From the receipt (stored with it); a pos service before 0009 returns none: the sale's own.
+    const tendered = receipt.tenderedRappen ?? current.tenderedRappen;
+    const change =
+      current.payment === 'cash' && tendered !== undefined
+        ? tendered - receipt.payableRappen
+        : null;
     const params = {
       number: receipt.number,
       amount: chf(rappen(receipt.payableRappen)),
@@ -557,7 +582,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            paired(await pairDevice(code));
+            paired(await pairDevice(pairingCodeFrom(code)));
             setCode('');
           });
         }}
@@ -571,6 +596,18 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
+          onPaste={(e) => {
+            // A whole pasted note: keep only the code; several lines never flatten into one.
+            const text = e.clipboardData.getData('text');
+            const pasted = pairingCodeFrom(text);
+            if (/^[A-Z0-9]{10}$/.test(pasted)) {
+              e.preventDefault();
+              setCode(pasted);
+            } else if (/[\r\n]/.test(text)) {
+              e.preventDefault();
+              setCode(text.replace(/\s+/g, ' ').trim());
+            }
+          }}
           placeholder={t('Code, z. B. ABCD-EFGH-23')}
           autoCapitalize="characters"
           autoComplete="off"
@@ -715,6 +752,19 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           </h1>
           <span className="rounded-full bg-sand px-3 py-1 text-sm text-muted">{register.name}</span>
         </header>
+        {updateWaiting && betweenSales && (
+          // Only between sales: a reload must not interrupt a sale or a payment.
+          <div className="flex items-center justify-between gap-4 border-b border-line bg-sand px-6 py-3">
+            <p>{t('Neue Version verfügbar')}</p>
+            <button
+              type="button"
+              onClick={applyUpdate}
+              className="min-h-11 rounded-xl bg-ink px-4 text-sm font-medium text-cream"
+            >
+              {t('Neu laden')}
+            </button>
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {lines.length === 0 ? (
@@ -952,10 +1002,9 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             dueRappen={roundTo5Rappen(total)}
             busy={busy}
             onCancel={() => setCashOpen(false)}
-            onPay={(change) => {
-              changeDue.current = change;
+            onPay={(received) => {
               setCashOpen(false);
-              pay('cash');
+              pay('cash', received);
             }}
           />
         )}

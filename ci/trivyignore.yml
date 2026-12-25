@@ -18,7 +18,7 @@ misconfigurations:
     paths: ['tofu/aws/main.tf', 'terraform-aws-modules/eks/aws/main.tf']
     statement: Public endpoint restricted to api_allowed_cidrs; a private-only endpoint would need a VPN or bastion.
   - id: AZU-0065
-    paths: ['tofu/azure/main.tf']
+    paths: ['tofu/azure/main.tf', 'go/internal/azure/zero7.json']
     statement: API server restricted to api_allowed_cidrs (authorized IP ranges); a private cluster would need a VPN or bastion.
   - id: AWS-0104
     paths: ['terraform-aws-modules/eks/aws/node_groups.tf']
@@ -35,5 +35,19 @@ misconfigurations:
       No remediation: Azure Database for PostgreSQL Flexible Server 18 (var.postgres_major default) has no
       parameter connection_throttle.enable (apply fails with ParameterNotExists); log_connections stays on.
   - id: AZU-0040
-    paths: ['tofu/azure/main.tf']
+    paths: ['tofu/azure/main.tf', 'go/internal/azure/zero7.json']
     statement: Logs and metrics go to the platform-neutral OTLP endpoint (ADR-0006), not to Azure Monitor.
+  # The ARM template of zero7ctl azure setup (same infrastructure as tofu/azure). Trivy's ARM
+  # parser does not evaluate parameters() and resourceId(): it misses values the template sets.
+  - id: AZU-0014
+    paths: ['go/internal/azure/zero7.json']
+    statement: The disk key has attributes.exp from the required parameter diskKeyExpiration (zero7ctl sets the end of the third year).
+  - id: AZU-0041
+    paths: ['go/internal/azure/zero7.json']
+    statement: authorizedIPRanges comes from the parameter apiAllowedCidrs (zero7ctl requires an IPv4 CIDR, default this computer's address).
+  - id: AZU-0067
+    paths: ['go/internal/azure/zero7.json']
+    statement: diskEncryptionSetID is the resourceId() of the disk encryption set the template creates.
+  - id: AZU-0017
+    paths: ['go/internal/azure/zero7.json']
+    statement: The app secrets have attributes.exp from the required parameter secretExpiration (one year; zero7ctl azure rotate renews them).

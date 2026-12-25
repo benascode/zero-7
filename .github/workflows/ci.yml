@@ -36,9 +36,6 @@ env:
   PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
   NATS_IMAGE: nats:2.15.4-scratch@sha256:0991889c3f87631b510ecdf0cd0a93cc119bd4107c07f992419a1bd9349c6f7f
   GOVULNCHECK_VERSION: v1.11.0
-  # zero7ctl render runs kubectl kustomize; pinned with its checksum
-  KUBECTL_VERSION: v1.37.4
-  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
 
 jobs:
   lint:
@@ -140,7 +137,9 @@ jobs:
 
   go:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # Six release builds with the Kubernetes, Helm and Azure SDKs take about ten minutes on a
+    # cold cache; setup-go saves the cache only after a successful run.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,8 +165,11 @@ jobs:
           done
       - name: golangci-lint (linux and windows)
         run: |
+          # The build and module caches of setup-go: the linter does not compile everything again.
           for goos in linux windows; do
-            docker run --rm -e GOOS="$goos" -v "$PWD/go:/src" -w /src "$GOLANGCI_IMAGE" golangci-lint run ./...
+            docker run --rm --user "$(id -u):$(id -g)" -e GOOS="$goos" -v "$PWD/go:/src" -w /src \
+              -v "$(go env GOCACHE):/gocache" -e GOCACHE=/gocache -v "$(go env GOMODCACHE):/gomod" -e GOMODCACHE=/gomod \
+              -e GOLANGCI_LINT_CACHE=/tmp/golangci-lint "$GOLANGCI_IMAGE" golangci-lint run ./...
           done
       - name: govulncheck
         run: go -C go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
@@ -185,11 +187,6 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
-      - name: Install kubectl
-        run: |
-          curl -fsSLo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/kubectl"
       - name: Build zero7ctl
         run: go -C go build -o "$RUNNER_TEMP/zero7ctl" ./cmd/zero7ctl
       - name: Settings files from the templates
@@ -201,7 +198,7 @@ jobs:
         run: |
           for target in aws azure gcp openshift; do
             echo "== $target"
-            "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" > "$RUNNER_TEMP/$target.yml"
+            "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci > "$RUNNER_TEMP/$target.yml"
             docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
               -strict -summary -kubernetes-version 1.37.4 \
               -schema-location default \
@@ -216,7 +213,7 @@ jobs:
         run: |
           for variant in postgres-statefulset postgres-statefulset-gitops appuio-small-quota; do
             echo "== $variant"
-            "$RUNNER_TEMP/kubectl" kustomize "ci/variants/$variant" |
+            "$RUNNER_TEMP/zero7ctl" kustomize "ci/variants/$variant" |
               docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
                 -strict -summary -kubernetes-version 1.37.4 \
                 -schema-location default \
@@ -237,7 +234,7 @@ jobs:
             -e 's#^  \# - name: zero7-db-admin$#  - name: zero7-db-admin#' \
             -e 's#^  \#   \(namespace\|envs\|options\):#    \1:#' \
             "$variant/kubernetes/overlays/$target/kustomization.yml"
-          "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --kubectl "$RUNNER_TEMP/kubectl" --root "$variant" |
+          "$RUNNER_TEMP/zero7ctl" render "$target" --tag ci --root "$variant" |
             tee "$RUNNER_TEMP/variant-$target.yml" |
             docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
               -strict -summary -kubernetes-version 1.37.4 \
@@ -267,10 +264,10 @@ jobs:
         run: |
           for target in aws azure gcp; do
             echo "== $target"
-            "$RUNNER_TEMP/zero7ctl" gitops "$target" --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
+            "$RUNNER_TEMP/zero7ctl" gitops "$target" --tag ci --skip-signature-check \
               --out "$RUNNER_TEMP/gitops-$target"
             # Through the generated entry points, as Argo CD (root) and Flux (phases) read them.
-            { "$RUNNER_TEMP/kubectl" kustomize "$RUNNER_TEMP/gitops-$target"
+            { "$RUNNER_TEMP/zero7ctl" kustomize "$RUNNER_TEMP/gitops-$target"
               echo ---
               cat "$RUNNER_TEMP/gitops-$target/flux/kustomizations.yml"; } |
               docker run --rm -i -v "$PWD/ci/schemas:/schemas:ro" "$KUBECONFORM_IMAGE" \
@@ -279,7 +276,7 @@ jobs:
                 -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
                 -schema-location '/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
           done
-          if "$RUNNER_TEMP/zero7ctl" gitops openshift --tag ci --skip-signature-check --kubectl "$RUNNER_TEMP/kubectl" \
+          if "$RUNNER_TEMP/zero7ctl" gitops openshift --tag ci --skip-signature-check \
             --out "$RUNNER_TEMP/gitops-openshift" 2> "$RUNNER_TEMP/gitops-openshift.err"; then
             echo "::error::GitOps release with Secrets was not refused"
             exit 1

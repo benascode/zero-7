@@ -102,7 +102,12 @@ func trust(ctx context.Context, o *options, s deploy.ComposeStack, path string, 
 	old, err := trustedCA(path)
 	switch {
 	case err == nil && old != sum:
-		return fmt.Errorf("another local CA (SHA-1 %s) is trusted already: run zero7ctl compose trust --remove first", old)
+		// A new caddy volume (teardown, new stack) brings a new CA: the old one of this stack
+		// goes, so no unused root CA stays trusted.
+		fmt.Fprintf(stdout, "-> the stack has a new local CA: replacing the old one (SHA-1 %s)\n", old)
+		if err := untrust(ctx, s, path, stdout); err != nil {
+			return err
+		}
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return err
 	}

@@ -60,6 +60,10 @@ export function receiptDocument(
     roundingRappen: receipt.roundingRappen,
     payableRappen: receipt.payableRappen,
     payment: receipt.payment,
+    ...(receipt.tenderedRappen !== undefined && {
+      tenderedRappen: receipt.tenderedRappen,
+      changeRappen: receipt.tenderedRappen - receipt.payableRappen,
+    }),
     // Without a VAT number no VAT may be shown (the seller is not registered).
     vat: vatRegistered(store.uid)
       ? receipt.vat.map((v) => ({ code: codes.get(v.rateBp) ?? 'A', ...v }))

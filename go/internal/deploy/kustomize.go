@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/benascode/zero-7/go/internal/kube"
 )
 
 // Cmd is one external command.
@@ -38,12 +40,15 @@ type Runner interface {
 // The overlay tree is copied to a temporary directory (it may contain local,
 // uncommitted secret files for the secretGenerator) and wrapped in a small
 // kustomization that pins the images, so the repository stays untouched.
-func Render(ctx context.Context, run Runner, k8sDir string, t Target, rel Release, kubectl string) ([]byte, error) {
-	return RenderWith(ctx, run, k8sDir, t, rel, kubectl)
+func Render(k8sDir string, t Target, rel Release) ([]byte, error) {
+	return RenderWith(k8sDir, t, rel)
 }
 
+// Kustomize builds a kustomization directory (built in, no kubectl); replaced in tests.
+var Kustomize = kube.Kustomize
+
 // RenderWith is Render with additional components from k8sDir/components (e.g. "gitops").
-func RenderWith(ctx context.Context, run Runner, k8sDir string, t Target, rel Release, kubectl string, components ...string) ([]byte, error) {
+func RenderWith(k8sDir string, t Target, rel Release, components ...string) ([]byte, error) {
 	if !t.IsKubernetes() {
 		return nil, fmt.Errorf("target %s has no Kubernetes manifests", t)
 	}
@@ -79,7 +84,7 @@ func RenderWith(ctx context.Context, run Runner, k8sDir string, t Target, rel Re
 	if err := os.WriteFile(filepath.Join(release, "kustomization.yml"), releaseKustomization(t, rel, components...), 0o600); err != nil {
 		return nil, err
 	}
-	out, err := run.Run(ctx, Cmd{Name: kubectl, Args: []string{"kustomize", release}})
+	out, err := Kustomize(release)
 	if err != nil {
 		return nil, fmt.Errorf("kustomize %s: %w", t, err)
 	}

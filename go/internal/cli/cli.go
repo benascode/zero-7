@@ -33,15 +33,17 @@ var (
 )
 
 type options struct {
-	root     string
+	root string
+	// cluster is an open cluster connection for runDeploy (azure setup signs in once); nil = connect.
+	cluster  cluster
 	registry string
 	tag      string
-	kubectl  string
 	context  string
 	docker   string
 	pull     string
 	envFile  string
 	dryRun   bool
+	verbose  bool
 	// Signature check of the release images (cosign, project key).
 	cosign        string
 	cosignKey     string
@@ -146,6 +148,7 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
+	root.PersistentFlags().BoolVarP(&o.verbose, "verbose", "v", false, "show every step: image digests, compose and cluster commands, their output")
 	root.PersistentFlags().StringVar(&o.root, "root", "", "repository or stack root (default: ~/zero7 for release builds, else found from the current directory)")
 
 	signatureFlags := func(c *cobra.Command) {
@@ -160,7 +163,6 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	release := func(c *cobra.Command) {
 		c.Flags().StringVar(&o.tag, "tag", "", "image tag to deploy (git SHA or version; required)")
 		c.Flags().StringVar(&o.registry, "registry", deploy.DefaultRegistry, "image registry and path")
-		c.Flags().StringVar(&o.kubectl, "kubectl", "kubectl", "kubectl or oc binary")
 		_ = c.MarkFlagRequired("tag")
 	}
 
@@ -203,13 +205,13 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 		Use:   "render <aws|azure|gcp|openshift>",
 		Short: "Print the Kubernetes manifests of a target with the release images",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			t, root, err := targetAndRoot(o, args[0])
 			if err != nil {
 				return err
 			}
-			out, err := deploy.Render(c.Context(), runner(stderr), filepath.Join(root, "kubernetes"), t,
-				deploy.Release{Registry: o.registry, Tag: o.tag}, o.kubectl)
+			out, err := deploy.Render(filepath.Join(root, "kubernetes"), t,
+				deploy.Release{Registry: o.registry, Tag: o.tag})
 			if err != nil {
 				return err
 			}
@@ -223,6 +225,20 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	}
 	release(renderCmd)
 
+	kustomizeCmd := &cobra.Command{
+		Use:   "kustomize <dir>",
+		Short: "Build a kustomization directory, like kubectl kustomize (built in)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			out, err := deploy.Kustomize(args[0])
+			if err != nil {
+				return err
+			}
+			_, err = stdout.Write(out)
+			return err
+		},
+	}
+
 	capacityCmd := &cobra.Command{
 		Use:   "capacity <aws|azure|gcp|openshift>",
 		Short: "Show the resource requests of a target to compare with a namespace quota",
@@ -230,13 +246,13 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 			"maximum. The peak includes the extra pods of a rolling update and all jobs: a quota below it\n" +
 			"refuses pods when the autoscalers scale out, and a rollout stalls.",
 		Args: cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			t, root, err := targetAndRoot(o, args[0])
 			if err != nil {
 				return err
 			}
-			out, err := deploy.Render(c.Context(), runner(stderr), filepath.Join(root, "kubernetes"), t,
-				deploy.Release{Registry: o.registry, Tag: o.tag}, o.kubectl)
+			out, err := deploy.Render(filepath.Join(root, "kubernetes"), t,
+				deploy.Release{Registry: o.registry, Tag: o.tag})
 			if err != nil {
 				return err
 			}
@@ -358,9 +374,10 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	_ = loadCmd.MarkFlagRequired("shop-url")
 	_ = loadCmd.MarkFlagRequired("api-url")
 
-	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr), newUserCmd(o, in, interactive, stdout, stderr),
-		newOpenShiftCmd(o, in, interactive, stdout, stderr), newSeedCmd(o, stdout, stderr),
+	root.AddCommand(newAzureCmd(o, in, interactive, stdout, stderr), deployCmd, gitopsCmd, renderCmd, kustomizeCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr), newUserCmd(o, in, interactive, stdout, stderr),
+		newOpenShiftCmd(o, in, interactive, stdout, stderr), newSeedCmd(stdout),
 		newUpdateCmd(o, stdout, stderr))
+	addCompletionInstall(root, stdout)
 	return root
 }
 
@@ -424,6 +441,9 @@ func verifiedRelease(ctx context.Context, o *options, t deploy.Target, run deplo
 		cosign = deploy.FindCosign()
 	}
 	v := deploy.Verifier{Run: run, Cosign: cosign, Docker: o.docker, KeyFile: o.cosignKey, Log: stdout}
+	if o.verbose || o.dryRun {
+		v.Detail = stdout
+	}
 	return v.Verify(ctx, rel)
 }
 
@@ -441,7 +461,7 @@ func runGitOps(ctx context.Context, o *options, name, out string, stdout, stderr
 		return err
 	}
 	k8sDir := filepath.Join(root, "kubernetes")
-	manifests, err := deploy.RenderWith(ctx, run, k8sDir, t, rel, o.kubectl, deploy.GitOpsComponent)
+	manifests, err := deploy.RenderWith(k8sDir, t, rel, deploy.GitOpsComponent)
 	if err != nil {
 		return err
 	}
@@ -449,7 +469,7 @@ func runGitOps(ctx context.Context, o *options, name, out string, stdout, stderr
 	if withDB, err := deploy.HasDatabaseStatefulSet(manifests); err != nil {
 		return err
 	} else if withDB {
-		if manifests, err = deploy.RenderWith(ctx, run, k8sDir, t, rel, o.kubectl,
+		if manifests, err = deploy.RenderWith(k8sDir, t, rel,
 			deploy.GitOpsComponent, deploy.DBGitOpsComponent); err != nil {
 			return err
 		}
@@ -485,11 +505,11 @@ func runDeploy(ctx context.Context, o *options, name string, stdout, stderr io.W
 		return err
 	}
 	if o.dryRun {
-		run = deploy.DryRunner{Real: run}
+		run = deploy.DryRunner{}
 	}
 	if t == deploy.Compose {
 		c := deploy.ComposeStack{Run: run, Docker: o.docker, Dir: filepath.Join(root, "docker-compose"),
-			EnvFile: o.envFile, Timeout: o.timeout, Pull: o.pull, Log: stdout, DryRun: o.dryRun}
+			EnvFile: o.envFile, Timeout: o.timeout, Pull: o.pull, Log: stdout, DryRun: o.dryRun, Verbose: o.verbose}
 		var oldVolumes []string
 		if !o.dryRun {
 			if err := checkOwnStack(ctx, c, o.docker); err != nil {
@@ -511,7 +531,7 @@ func runDeploy(ctx context.Context, o *options, name string, stdout, stderr io.W
 		return nil
 	}
 
-	manifests, err := deploy.Render(ctx, run, filepath.Join(root, "kubernetes"), t, rel, o.kubectl)
+	manifests, err := deploy.Render(filepath.Join(root, "kubernetes"), t, rel)
 	if err != nil {
 		return err
 	}
@@ -519,7 +539,17 @@ func runDeploy(ctx context.Context, o *options, name string, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
-	k := deploy.Kubernetes{Run: run, Kubectl: o.kubectl, Context: o.context,
+	var cl deploy.Cluster = deploy.DryCluster{}
+	switch {
+	case o.dryRun:
+	case o.cluster != nil:
+		cl = o.cluster
+	default:
+		if cl, err = connect(string(t), o.context); err != nil {
+			return err
+		}
+	}
+	k := deploy.Kubernetes{Cluster: cl,
 		MigrationTimeout: o.timeout, RolloutTimeout: o.timeout, Log: stdout}
 	if err := k.Apply(ctx, phases); err != nil {
 		return err

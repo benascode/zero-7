@@ -26,6 +26,14 @@ export function Kassen({ active }: { active: boolean }) {
     until: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The outcome of copying a code (no clipboard: the code stays to type).
+  const [copied, setCopied] = useState<{ code: string; ok: boolean } | null>(null);
+  // A late answer for an older code does not change the feedback of the current one.
+  const shownCode = useRef<string | null>(null);
+  shownCode.current = pairing?.code ?? null;
+  const copyResult = (code: string, ok: boolean) => {
+    if (shownCode.current === code) setCopied({ code, ok });
+  };
   const [busy, setBusy] = useState(false);
   // Card payments through Stripe: each register needs its reader.
   const [settings, setSettings] = useState<PosSettings | null>(null);
@@ -128,6 +136,7 @@ export function Kassen({ active }: { active: boolean }) {
                   void run(async () => {
                     const p = await createPairing(r.id);
                     setPairing({ register: r.name, code: p.code, until: p.expiresAt });
+                    setCopied(null);
                   })
                 }
                 className="min-h-11 shrink-0 rounded-xl border border-line px-3 text-sm active:bg-sand disabled:opacity-50"
@@ -151,6 +160,25 @@ export function Kassen({ active }: { active: boolean }) {
             })}
           </p>
           <p className="font-mono text-3xl tracking-widest">{pairing.code}</p>
+          <button
+            type="button"
+            onClick={() => {
+              // Only the code: a pasted note with it would also work, but needs extracting.
+              const code = pairing.code;
+              if (!navigator.clipboard) return copyResult(code, false);
+              navigator.clipboard.writeText(code).then(
+                () => copyResult(code, true),
+                () => copyResult(code, false),
+              );
+            }}
+            className="min-h-11 self-start rounded-xl border border-cream/40 px-4 text-sm"
+          >
+            {copied?.code !== pairing.code
+              ? t('Code kopieren')
+              : copied.ok
+                ? t('Code kopiert')
+                : t('Kopieren nicht möglich – Code abtippen')}
+          </button>
           <p className="text-sm">
             {t(
               'Auf dem neuen Gerät anmelden und den Code unter «Gerät als Kasse koppeln» eingeben. Ein bisher gekoppeltes Gerät verliert die Kasse.',

@@ -19,9 +19,6 @@ type recorder struct{ calls []deploy.Cmd }
 
 func (r *recorder) Run(_ context.Context, c deploy.Cmd) ([]byte, error) {
 	r.calls = append(r.calls, c)
-	if len(c.Args) > 0 && c.Args[0] == "kustomize" {
-		return []byte("kind: Namespace\nmetadata: {name: zero7, labels: {app.kubernetes.io/part-of: zero7}}\n---\nkind: Deployment\nmetadata: {name: a, labels: {app.kubernetes.io/part-of: zero7}}\n"), nil
-	}
 	if slices.Contains(c.Args, "verify") {
 		return []byte(`[{"critical":{"image":{"docker-manifest-digest":"sha256:` + strings.Repeat("a", 64) + `"}}}]`), nil
 	}
@@ -57,19 +54,19 @@ func TestDeployKubernetesDryRun(t *testing.T) {
 	runner = func(io.Writer) deploy.Runner { return rec }
 	t.Cleanup(func() { runner = old })
 
-	out, errOut, code := run(t, "deploy", "openshift", "--tag", "abc123", "--root", root, "--kubectl", "oc",
+	connect = func(string, string) (cluster, error) { t.Fatal("dry run connected to the cluster"); return nil, nil }
+	t.Cleanup(func() { connect = oldConnect })
+	out, errOut, code := run(t, "deploy", "openshift", "--tag", "abc123", "--root", root,
 		"--cosign", "cosign", "--dry-run")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	// Read-only steps only: the signature checks (one per image), then the render.
-	if len(rec.calls) != len(deploy.Images)+1 || rec.calls[0].Name != "cosign" || rec.calls[len(deploy.Images)].Args[0] != "kustomize" {
-		t.Errorf("dry run executed more than signature checks and the render: %v", rec.calls)
+	// Read-only steps only: the signature checks (one per image).
+	if len(rec.calls) != len(deploy.Images) || rec.calls[0].Name != "cosign" {
+		t.Errorf("dry run executed more than the signature checks: %v", rec.calls)
 	}
-	if args := strings.Join(rec.calls[len(deploy.Images)].Args, " "); !strings.Contains(args, "kustomize") {
-		t.Errorf("render: %s", args)
-	}
-	for _, w := range []string{"-> signature ok: ghcr.io/benascode/zero-7/zero7-api:abc123@sha256:", "-> oc apply", "rollout status", "done: openshift @ abc123"} {
+	for _, w := range []string{"-> signature ok: ghcr.io/benascode/zero-7/zero7-api:abc123@sha256:", "-> apply namespace",
+		"-> wait for the apps to roll out", "done: openshift @ abc123"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("output lacks %q:\n%s", w, out)
 		}
@@ -84,7 +81,7 @@ func TestDeploySkipsSignaturesOnlyWhenAsked(t *testing.T) {
 	t.Cleanup(func() { runner = old })
 	rec.calls = nil
 	out, errOut, code := run(t, "deploy", "openshift", "--tag", "abc123", "--root", root, "--dry-run", "--skip-signature-check")
-	if code != 0 || !strings.Contains(out, "image signatures not checked") || len(rec.calls) != 1 {
+	if code != 0 || !strings.Contains(out, "image signatures not checked") || len(rec.calls) != 0 {
 		t.Errorf("skip: exit %d %s calls %v", code, errOut, rec.calls)
 	}
 	// Local images exist only on the compose host; a cluster would pull them from Docker Hub.

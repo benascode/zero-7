@@ -39,6 +39,8 @@ type ComposeStack struct {
 	Now func() time.Time
 	// DryRun skips writing certificates (the Runner skips the commands).
 	DryRun bool
+	// Verbose shows the compose command and its output; else only on failure.
+	Verbose bool
 }
 
 // EnvPath is the settings file of the stack: EnvFile, or .env in Dir.
@@ -148,10 +150,15 @@ func (c ComposeStack) Deploy(ctx context.Context, rel Release) error {
 		// PostgreSQL and the services read the certificate only at start.
 		args = append(args, "--force-recreate")
 	}
-	cmd := Cmd{Name: c.Docker, Args: args, Env: rv}
-	fmt.Fprintf(c.Log, "-> %s\n", cmd)
+	verbose := c.Verbose || c.DryRun
+	cmd := Cmd{Name: c.Docker, Args: args, Env: rv, Quiet: !verbose}
+	if verbose {
+		fmt.Fprintf(c.Log, "-> %s\n", cmd)
+	} else {
+		fmt.Fprintln(c.Log, "-> starting the stack (pulls the images, waits until every service is healthy)")
+	}
 	out, err := c.Run.Run(ctx, cmd)
-	if len(out) > 0 {
+	if len(out) > 0 && (verbose || err != nil) {
 		_, _ = c.Log.Write(out)
 	}
 	if err != nil || c.DryRun {

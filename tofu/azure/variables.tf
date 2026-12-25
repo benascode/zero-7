@@ -57,6 +57,18 @@ variable "api_allowed_cidrs" {
   }
 }
 
+variable "secret_expiration" {
+  description = "Due date of the app secrets in the Key Vault (RFC 3339, in the future, at most a year ahead). Rotate them by then and move the date; Key Vault still serves an expired secret."
+  type        = string
+  validation {
+    condition = can(formatdate("YYYY", var.secret_expiration)) && (
+      timecmp(var.secret_expiration, plantimestamp()) > 0 &&
+      timecmp(var.secret_expiration, timeadd(plantimestamp(), "8784h")) <= 0
+    )
+    error_message = "secret_expiration must be an RFC 3339 timestamp in the future and at most a year ahead, e.g. 2027-12-31T00:00:00Z."
+  }
+}
+
 variable "disk_key_expiration" {
   description = "Expiry of the first version of the node disk key (RFC 3339); later versions rotate yearly and expire after two years."
   type        = string

@@ -124,7 +124,8 @@ func WriteEnv(path string, data []byte) error {
 		return err
 	}
 	_, werr := f.Write(data)
-	if err := errors.Join(werr, f.Close()); err != nil {
+	// Synced: the caller may publish state (e.g. of a rotation) that relies on this file.
+	if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
 		_ = os.Remove(path)
 		return err
 	}

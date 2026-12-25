@@ -114,6 +114,9 @@ test('store management creates registers and pairs a device that sells', async (
   if (vatRegistered) await expect(paper).toContainText('Preise inkl. MWST');
   else await expect(paper).not.toContainText('Preise inkl. MWST');
   await expect(paper).toContainText('Bezahlt (Bar)');
+  // Paid exactly: the amount handed over and no change, stored with the receipt.
+  await expect(paper).toContainText('Bar erhalten');
+  await expect(paper).toContainText('Rückgeld');
   await receiptView.getByPlaceholder('E-Mail der Kundin oder des Kunden').fill('kunde@example.com');
   await receiptView.getByRole('button', { name: 'Senden' }).click();
   await expect(receiptView.getByRole('status')).toContainText(

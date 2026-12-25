@@ -186,6 +186,14 @@ func TestUpDeploysTheReleaseOfThisBuild(t *testing.T) {
 	if !strings.Contains(out, "https://www.localhost") || !strings.Contains(out, "https://api.localhost/dashboard/") {
 		t.Errorf("no URLs: %s", out)
 	}
+	// Quiet: a summary of the signatures, no compose command line; the hint to seed the new database.
+	if strings.Contains(out, "signature ok:") || strings.Contains(out, "--project-name") ||
+		!strings.Contains(out, "signatures ok: ") || !strings.Contains(out, "zero7ctl compose seed") {
+		t.Errorf("output:\n%s", out)
+	}
+	if out, _, _ := run(t, "compose", "up", "--verbose"); !strings.Contains(out, "signature ok:") || !strings.Contains(out, "--project-name") {
+		t.Errorf("verbose output:\n%s", out)
+	}
 }
 
 func TestStackCommandsRunCompose(t *testing.T) {
