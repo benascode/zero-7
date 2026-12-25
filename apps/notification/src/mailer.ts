@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Logger } from '@nestjs/common';
 import nodemailer from 'nodemailer';
 import type { Env } from './env.js';
@@ -40,8 +41,13 @@ export interface Mailer {
 
 export function createMailer(env: Env): Mailer {
   const log = new Logger('Mailer');
+  if (env.EMAIL_DISABLED) {
+    // Also with SMTP settings left over: EMAIL_DISABLED wins, as in the api.
+    log.warn('EMAIL_DISABLED: e-mails are rendered and logged as skipped, not sent');
+    return { send: () => Promise.resolve(undefined) };
+  }
   if (!env.SMTP_HOST) {
-    if ((env.APP_ENV === 'prod' || env.APP_ENV === 'staging') && !env.EMAIL_DISABLED) {
+    if (env.APP_ENV === 'prod' || env.APP_ENV === 'staging') {
       throw new Error('SMTP_HOST is required in staging/prod (or EMAIL_DISABLED=true)');
     }
     log.warn('SMTP_HOST not set: e-mails are rendered and logged as skipped, not sent');
@@ -54,7 +60,12 @@ export function createMailer(env: Env): Mailer {
     // fallback). Development talks to Mailpit without TLS.
     secure: env.SMTP_PORT === 465,
     requireTLS: (env.APP_ENV === 'prod' || env.APP_ENV === 'staging') && env.SMTP_PORT !== 465,
-    tls: { minVersion: 'TLSv1.2' },
+    tls: {
+      minVersion: 'TLSv1.2',
+      // The path comes from the operator's configuration (env.ts), not from user input
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      ...(env.SMTP_TLS_CA_FILE ? { ca: readFileSync(env.SMTP_TLS_CA_FILE, 'utf8') } : {}),
+    },
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD ?? '' } : undefined,
   });
   return {

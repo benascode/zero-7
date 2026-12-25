@@ -23,6 +23,8 @@ type Cmd struct {
 	Args  []string
 	Stdin []byte   // nil = no input
 	Env   []string // added to the inherited environment (KEY=value)
+	// Quiet keeps stderr back unless the command fails (cosign's notes, image pulls).
+	Quiet bool
 }
 
 func (c Cmd) String() string { return strings.TrimSpace(c.Name + " " + strings.Join(c.Args, " ")) }

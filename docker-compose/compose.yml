@@ -4,7 +4,7 @@
 # outbound access for SMTP/OTLP). Deploy with: zero7ctl deploy compose
 #
 # Settings and secrets: copy .env.example to .env (mode 0600, never committed).
-name: zero7-prod
+name: zero7
 
 x-api: &api
   image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-api:${ZERO7_TAG:?set ZERO7_TAG}${ZERO7_API_DIGEST:-}
@@ -52,6 +52,7 @@ x-api: &api
     SMTP_PORT: ${SMTP_PORT:-587}
     SMTP_USER: ${SMTP_USER:-}
     SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_TLS_CA_FILE: ${SMTP_TLS_CA_FILE:-}
     EMAIL_FROM: ${EMAIL_FROM:-}
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     NATS_URL: tls://nats:4222
@@ -346,6 +347,7 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_TLS_CA_FILE: ${SMTP_TLS_CA_FILE:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       REORDER_EMAIL_TO: ${REORDER_EMAIL_TO:-}
       NATS_USER: notification
@@ -427,6 +429,7 @@ services:
       STORE_PHONE: ${STORE_PHONE:-}
       STORE_UID: ${STORE_UID:-}
       STORE_REPRESENTATIVE: ${STORE_REPRESENTATIVE:-}
+      EMAIL_DISABLED: ${EMAIL_DISABLED:-false}
 
   pos-app:
     image: ${ZERO7_REGISTRY:-ghcr.io/benascode/zero-7}/zero7-pos-app:${ZERO7_TAG}${ZERO7_POS_APP_DIGEST:-}

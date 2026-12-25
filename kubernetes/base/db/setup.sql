@@ -48,10 +48,14 @@ SELECT format('SET ROLE %I', :'service') \gexec
 SELECT format('GRANT CONNECT, CREATE ON DATABASE %I TO SESSION_USER', :'service') \gexec
 RESET ROLE;
 \connect :"service"
--- A new owner needs CREATE on the schema of the object.
+-- A new owner needs CREATE on the schema of the object. Also schemas of a role the
+-- administrative login belongs to without being a superuser (Azure: public belongs to
+-- azure_pg_admin); a superuser belongs to every role, so it takes only its own.
 SELECT format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', n.nspname, :'service')
   FROM pg_namespace n
- WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = CURRENT_USER)
+ WHERE (n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = CURRENT_USER)
+        OR (NOT (SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER)
+            AND pg_has_role(CURRENT_USER, n.nspowner, 'MEMBER')))
    AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' \gexec
 -- Tables, views, materialized views, foreign tables and free-standing sequences; sequences
 -- of serial and identity columns follow their table.
@@ -80,7 +84,10 @@ SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, :'service')
 -- Schemas last: the administrative login needs them to reach the objects above.
 SELECT format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'service')
   FROM pg_namespace n
- WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = CURRENT_USER)
+ WHERE (n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = CURRENT_USER)
+        OR (NOT (SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER)
+            AND pg_has_role(CURRENT_USER, n.nspowner, 'MEMBER')
+            AND n.nspowner <> (SELECT oid FROM pg_roles WHERE rolname = :'service')))
    AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' \gexec
 SELECT format('object %s owned by %s is not handed to %s', c.oid::regclass, r.rolname, :'service') AS warning
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner

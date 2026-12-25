@@ -31,6 +31,9 @@ tofu apply zero7.plan                       # exactly the reviewed plan
 tofu output                                 # copy the values into kubernetes/overlays/<cloud>
 ```
 
+Azure into an existing resource group: `-var resource_group_name=<rg>` (the stack then does not manage the group).
+Only for new stacks: a stack that created its group would plan to delete it; read the plan.
+
 The Kubernetes API (and on Azure the Key Vault) is reachable only from `api_allowed_cidrs`, e.g. the
 admins' office. Releases need no access: the workflow **Release** pushes them to a Git branch and
 Argo CD or Flux in the cluster applies them (GitOps, see `kubernetes/README.md`). `tofu apply` itself

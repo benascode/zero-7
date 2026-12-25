@@ -132,7 +132,8 @@
     "thanks": "Grazie, {name}!",
     "number": "Numero d’ordine",
     "mail": "La conferma viene inviata a {email}.",
-    "pickup": "Vi scriveremo appena l’ordine sarà pronto in negozio, Uraniastrasse 35. Portate con voi il numero d’ordine."
+    "pickup": "Vi scriveremo appena l’ordine sarà pronto in negozio, Uraniastrasse 35. Portate con voi il numero d’ordine.",
+    "pickupNoMail": "Portate con voi il numero d’ordine quando ritirate l’ordine in negozio."
   },
   "account": {
     "title": "Account",

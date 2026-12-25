@@ -1,0 +1,10 @@
+# GatewayClass of Envoy Gateway; the Gateway zero7 (base/gateway.yml) uses it. Once per cluster,
+# after the Envoy Gateway chart (kubernetes/README.md, cluster add-ons).
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eg
+  labels:
+    app.kubernetes.io/part-of: zero7
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller

@@ -132,7 +132,8 @@
     "thanks": "Merci, {name} !",
     "number": "Numéro de commande",
     "mail": "La confirmation est envoyée à {email}.",
-    "pickup": "Nous vous écrirons dès que votre commande sera prête en magasin, Uraniastrasse 35. Munissez-vous du numéro de commande."
+    "pickup": "Nous vous écrirons dès que votre commande sera prête en magasin, Uraniastrasse 35. Munissez-vous du numéro de commande.",
+    "pickupNoMail": "Munissez-vous du numéro de commande pour retirer votre commande en magasin."
   },
   "account": {
     "title": "Compte",

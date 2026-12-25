@@ -12,6 +12,8 @@ export const env = loadEnv({
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_USER: z.string().min(1).optional(),
   SMTP_PASSWORD: z.string().min(1).optional(),
+  /** CA of a private mail server (the local Mailpit of a .localhost stack); default: public CAs. */
+  SMTP_TLS_CA_FILE: z.string().min(1).optional(),
   EMAIL_DISABLED: z
     .enum(['true', 'false'])
     .default('false')

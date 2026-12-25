@@ -29,6 +29,11 @@ misconfigurations:
   - id: AWS-0177
     paths: ['tofu/aws/main.tf']
     statement: Deletion protection is on for prod (var.environment); staging must stay destroyable.
+  - id: AZU-0021
+    paths: ['tofu/azure/main.tf']
+    statement: >-
+      No remediation: Azure Database for PostgreSQL Flexible Server 18 (var.postgres_major default) has no
+      parameter connection_throttle.enable (apply fails with ParameterNotExists); log_connections stays on.
   - id: AZU-0040
     paths: ['tofu/azure/main.tf']
     statement: Logs and metrics go to the platform-neutral OTLP endpoint (ADR-0006), not to Azure Monitor.

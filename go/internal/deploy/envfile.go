@@ -131,6 +131,21 @@ func WriteEnv(path string, data []byte) error {
 	return nil
 }
 
+// CheckEnvValue reports whether a value can be written to a settings file.
+func CheckEnvValue(value string) error {
+	_, err := envValue(value)
+	return err
+}
+
+// EnvLine is one line KEY=value of a settings file, quoted as ReadEnv reads it back.
+func EnvLine(key, value string) (string, error) {
+	enc, err := envValue(value)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", key, err)
+	}
+	return key + "=" + enc + "\n", nil
+}
+
 // SetEnvValue sets one setting in an existing settings file (atomically, mode 0600).
 func SetEnvValue(path, key, value string) error {
 	enc, err := envValue(value)

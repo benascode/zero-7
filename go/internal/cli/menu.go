@@ -21,23 +21,24 @@ var menuItems = []menuItem{
 	{"Load the demo data", []string{"compose", "seed"}},
 	{"Open shop, till and dashboard", []string{"compose", "open"}},
 	{"Trust the local certificates (localhost)", []string{"compose", "trust"}},
+	{"Set up mail and Stripe payments", []string{"compose", "configure"}},
 	{"Copy the admin password", []string{"compose", "password"}},
+	{"Add a staff user", []string{"user", "add"}},
 	{"Show the status", []string{"compose", "status"}},
 	{"Show the logs", []string{"compose", "logs"}},
 	{"Stop the stack (data is kept)", []string{"compose", "down"}},
+	{"Move the stack to another folder", []string{"compose", "move"}},
+	{"Remove the stack and all its data (teardown)", []string{"compose", "teardown"}},
 	{"Update zero7ctl", []string{"update"}},
 }
 
 // runMenu offers the commands of the local stack by number, until Quit, end of input or Ctrl-C.
 func runMenu(ctx context.Context, in *bufio.Reader, stdout, stderr io.Writer) int {
-	where := "the repository"
-	if root, err := stackRoot(&options{}); err == nil {
-		where = root
-	}
 	for {
+		where := menuStack()
 		fmt.Fprintf(stdout, "\nzero7ctl %s · stack in %s\n", versionString(), where)
 		for i, it := range menuItems {
-			fmt.Fprintf(stdout, "  %d  %s\n", i+1, it.label)
+			fmt.Fprintf(stdout, " %2d  %s\n", i+1, it.label)
 		}
 		fmt.Fprintf(stdout, "  0  Quit\nChoice: ")
 		line, err := readLine(ctx, in)

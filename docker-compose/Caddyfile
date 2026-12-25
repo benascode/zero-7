@@ -92,3 +92,6 @@
 		lb_try_duration 5s
 	}
 }
+
+# Extra sites of an override file (compose.localhost.yml: Mailpit); none on a real domain.
+import /etc/caddy/sites/*.caddy

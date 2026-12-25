@@ -132,10 +132,10 @@ zero7ctl compose trust   # once: the browsers trust the local certificates (macO
 zero7ctl                 # menu: open shop, till and dashboard, copy the admin password, update
 ```
 
-The shop is at <https://www.localhost>, the till at <https://kasse.localhost>, the dashboard at
-<https://api.localhost/dashboard> (only on this computer). On Linux `trust` writes the CA file to import in the browser's certificate settings. `zero7ctl compose trust --remove`
-takes the trust back. Details and real domains:
-[Single host](#1-single-host-docker-compose).
+`setup` puts the stack into `./zero7` of the current folder. The shop is at <https://www.localhost>, the till at
+<https://kasse.localhost>, the dashboard at <https://api.localhost/dashboard> and the mails of the stack at
+<https://mail.localhost> (only on this computer). Details, real domains and the clusters:
+[Deployment](#deployment).
 
 ## Requirements
 
@@ -219,7 +219,7 @@ images with `zero7ctl`:
 | #   | Option                                                           | Infrastructure                                   | Deployed with                   |
 | --- | ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------- |
 | 1   | [Single host (Docker Compose)](#1-single-host-docker-compose)    | one computer with Docker (macOS, Linux, Windows) | `zero7ctl compose setup` / `up` |
-| 2   | [OpenShift / OKD](#2-openshift--okd)                             | existing cluster                                 | `zero7ctl deploy openshift`     |
+| 2   | [OpenShift / OKD](#2-openshift--okd)                             | existing cluster (also APPUiO Cloud)             | `zero7ctl openshift setup`      |
 | 3   | [Azure (AKS, Switzerland North)](#3-azure-aks-switzerland-north) | `tofu/azure`                                     | `zero7ctl deploy azure`         |
 | 4   | [GCP (GKE, Zurich)](#4-gcp-gke-zurich)                           | `tofu/gcp`                                       | `zero7ctl deploy gcp`           |
 | 5   | [AWS (EKS, Zurich)](#5-aws-eks-zurich)                           | `tofu/aws`                                       | `zero7ctl deploy aws`           |
@@ -276,49 +276,56 @@ files of the checkout).
 
 ### 1. Single host (Docker Compose)
 
-Caddy terminates TLS in front: Let's Encrypt for a real domain, its own CA for `*.localhost`. Needs Docker (Docker
-Desktop on macOS and Windows). A release of `zero7ctl` carries the stack files of its commit and deploys that
-commit's signed images, so no repository checkout is needed:
+One computer with Docker (Docker Desktop on macOS and Windows). Caddy terminates TLS: Let's Encrypt for a real
+domain, its own CA for `*.localhost`. A release of `zero7ctl` carries the stack files of its commit and deploys that
+commit's signed images: no repository checkout needed.
 
-```sh
-zero7ctl compose setup   # once: settings, start, base data
-zero7ctl                 # menu
-```
+1. [Install `zero7ctl`](#install-zero7ctl) and start Docker.
+2. Go to the folder that should hold the stack and run `zero7ctl compose setup`. It asks for store name, e-mail and
+   domain, writes the stack to `./zero7` (settings with new secrets in `docker-compose/.env`), checks the image
+   signatures, starts the stack and loads the base data. On `localhost` it adds the fictional sample stock. Later
+   commands find the stack from any folder.
+3. `localhost` only: `zero7ctl compose trust` makes the browsers trust the local certificates (macOS and Windows ask
+   to confirm). Chrome still warns? Turn on _Use imported local certificates from your operating system_ under
+   `chrome://certificate-manager/localcerts`, then `chrome://restart`. On Linux, import the file it writes in the
+   browser.
+4. `zero7ctl compose open`: shop <https://www.localhost>, till <https://kasse.localhost>, dashboard
+   <https://api.localhost/dashboard> (user `superadmin`, `zero7ctl compose password` copies the password), and
+   Mailpit with every mail of the stack at <https://mail.localhost>.
+5. Optional: `zero7ctl compose configure` sets up a real mail server (test mail first) and the Stripe test keys.
+   `zero7ctl user add` adds staff users (see [Staff users](#operations)).
 
 Started without arguments, `zero7ctl` shows a menu; every entry is also a command:
 
-| Command                                                  | Does                                                                                                                            |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `zero7ctl compose setup`                                 | first start: `init`, `up` and `seed` in one step                                                                                |
-| `zero7ctl compose init`                                  | writes the stack to `~/zero7` (`ZERO7_HOME`) and `docker-compose/.env` with new secrets; asks for store name, e-mail and domain |
-| `zero7ctl compose up`                                    | checks the signatures, then starts or updates the stack with the release images                                                 |
-| `zero7ctl compose seed`                                  | base data (populate); on `localhost` also the fictional sample stock, released to the shop                                      |
-| `zero7ctl compose open`                                  | opens shop, till and dashboard in the browser                                                                                   |
-| `zero7ctl compose trust [--remove]`                      | `localhost` only: adds Caddy's local CA to the user's certificates (macOS keychain, Windows store; Linux: file for the browser) |
-| `zero7ctl compose password`                              | copies the password of `superadmin` to the clipboard (never printed)                                                            |
-| `zero7ctl compose status`, `logs [-f] [service]`, `down` | containers, logs, stop (data and settings stay)                                                                                 |
-| `zero7ctl update`                                        | replaces `zero7ctl` with the latest release (signed checksums checked), then runs `compose up`                                  |
+| Command                                                  | Does                                                                                      |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `zero7ctl compose setup`                                 | first start: `init`, `up` and `seed` in one step                                          |
+| `zero7ctl compose up`                                    | checks the signatures, then starts or updates the stack with the release images           |
+| `zero7ctl compose seed`                                  | base data (populate); on `localhost` also the sample stock, released to the shop          |
+| `zero7ctl compose open`, `password`                      | opens shop, till and dashboard; copies the `superadmin` password (never printed)          |
+| `zero7ctl compose trust [--remove]`                      | `localhost` only: trusts Caddy's local CA (macOS keychain, Windows store; Linux: a file)  |
+| `zero7ctl compose configure`                             | mail (Mailpit, SMTP with test mail, or off) and Stripe keys; restarts the stack           |
+| `zero7ctl user add`                                      | a staff user with the role `verkauf`, `lager` or `filialleitung`                          |
+| `zero7ctl compose status`, `logs [-f] [service]`, `down` | containers, logs, stop (data and settings stay)                                           |
+| `zero7ctl compose move <folder>`                         | moves the stack to another folder; the data (Docker volumes) stays                        |
+| `zero7ctl compose teardown`                              | removes containers, all data, the CA trust and the stack folder (asks to type `delete`)   |
+| `zero7ctl update`                                        | replaces `zero7ctl` with the latest release (signed checksums checked), then `compose up` |
 
-After installing a new release with the commands above, `zero7ctl compose up` moves the stack to it.
+Good to know:
 
-Domain `localhost` (the default) gives `www.localhost`, `api.localhost` and `kasse.localhost` on this computer only:
-Caddy listens on the loopback address (`docker-compose/compose.localhost.yml`), uses its own CA, and `init` turns on
-the demo payment (`PAYMENT_DEMO=true`). A real domain gets Let's Encrypt, no demo payment and no sample stock (both
-can be forced with `--demo-payment`, `--sample`). Mail stays off (`EMAIL_DISABLED=true`) until SMTP is set in
-`docker-compose/.env`. One stack per computer: when `init` finds the data of another one (Docker volumes
-`zero7-prod_*`), it stops; `--adopt <its .env>` keeps that data, `--delete-old-data` deletes it.
-
-From a repository checkout (a development build of `zero7ctl`) the same commands work on `docker-compose/` of the
-repository, with `--tag <git-sha>` for `setup` and `up`; or by hand:
-
-```bash
-cp docker-compose/.env.example docker-compose/.env && chmod 600 docker-compose/.env   # fill in
-zero7ctl deploy compose --tag <git-sha>
-zero7ctl compose seed                                                                 # base data (idempotent)
-```
-
-The Compose deploy writes a TLS certificate for PostgreSQL and NATS, pulls the release, runs database setup and
-migrations and starts the stack. It keeps the current number of replicas.
+- **Domains:** `localhost` (the default) gives `www.`, `api.` and `kasse.localhost` on this computer only (Caddy
+  listens on the loopback address), demo payment on and mail to Mailpit. A real domain gets Let's Encrypt, no demo
+  payment, no sample stock and no mail until `compose configure` (point the three DNS names to the host first).
+- **Payment:** without Stripe keys the till books card and TWINT as paid on an external terminal, and the shop uses
+  the demo payment. With the Stripe test keys the till shows test cards and the TWINT QR code.
+- **Till:** every device is exactly one register (pairing code from store management under "Kassen"). Store
+  management can unpair a device or switch it to another register while the register is closed.
+- **One stack per computer** (Docker project `zero7`): when `init` finds the data of another one, it stops;
+  `--adopt <its .env>` keeps that data, `--delete-old-data` deletes it. Stacks of v1.0 (`~/zero7`, project
+  `zero7-prod`) keep working: `compose up` moves their data to the new volumes once; `compose move` puts them where
+  you want.
+- **From a repository checkout** (development build) the same commands work on `docker-compose/` of the checkout,
+  with `--tag <git-sha>` for `setup` and `up`.
 
 **Scaling:** `zero7ctl compose autoscale` scales api, shop, worker and the services between their minimum and maximum
 (target: 70 % of one CPU core per replica, Caddy balances); on a Linux server it runs as the systemd unit
@@ -326,11 +333,23 @@ migrations and starts the stack. It keeps the current number of replicas.
 
 ### 2. OpenShift / OKD
 
-An existing OpenShift 4.x or OKD cluster; everything runs in it: PostgreSQL with CloudNativePG from OperatorHub (or
-the `postgres-statefulset` component without cluster rights) and S3 storage with SeaweedFS. Secrets come from the
-local `*.env` files of `kubernetes/overlays/openshift` (never committed) or from Vault/OpenBao. Managed OpenShift
-with a namespace quota (APPUiO Cloud): components `small-quota` and `appuio`. Guide:
-[`kubernetes/README.md`](kubernetes/README.md).
+An existing OpenShift 4.x or OKD cluster, also a managed one with a quota such as APPUiO Cloud. Everything runs in
+it: PostgreSQL (CloudNativePG when its operator is installed, else a StatefulSet) and S3 storage with SeaweedFS.
+
+1. Install [`zero7ctl`](#install-zero7ctl) and `oc`, then sign in: `oc login --server=https://api.<cluster>:6443`
+   (on APPUiO Cloud: copy the login command from the console, _Copy login command_).
+2. `zero7ctl openshift setup --email shop@example.ch`: asks for store name and domain (default: the cluster's
+   route domain, hosts `zero7-www.`, `zero7-api.`, `zero7-kasse.`), writes manifests and new secrets to
+   `./zero7-openshift`, creates the namespace `zero7`, deploys the signed release, loads the base data and the
+   sample stock. On APPUiO Cloud it adds the components `appuio` and `small-quota` and waits up to 30 minutes for the
+   rollout (the quota holds one release at a time).
+3. Open the URLs it prints; the `superadmin` password is `SUPERADMIN_PASSWORD` in
+   `zero7-openshift/kubernetes/overlays/openshift/secrets.env`. Keep the folder: it holds the secrets, and
+   `openshift setup` run again updates the installation with them.
+4. Remove everything: `zero7ctl openshift teardown` deletes the namespace with all data and the folder.
+
+Mail stays off and the shop uses the demo payment. For a real installation (own domain, SMTP, Stripe, Vault or
+OpenBao for the secrets, GitOps) edit the overlay as described in [`kubernetes/README.md`](kubernetes/README.md).
 
 **Scaling:** a HorizontalPodAutoscaler per service (e.g. api and shop 2 to 10 pods at 70 % CPU). More nodes come
 from the cluster's own autoscaling (MachineAutoscaler), if its operator set it up. With `small-quota` every workload
@@ -339,8 +358,53 @@ stays at one pod; `zero7ctl capacity openshift --tag <git-sha>` adds up the requ
 ### 3. Azure (AKS, Switzerland North)
 
 `tofu/azure` provides AKS, PostgreSQL Flexible Server and Key Vault; SeaweedFS in the cluster stores the images
-(Azure Blob does not speak S3). Guides: [`tofu/README.md`](tofu/README.md), then
-[`kubernetes/README.md`](kubernetes/README.md).
+(Azure Blob does not speak S3). Needs a repository checkout and `az`, `tofu`, `kubectl`, `kubelogin` and `helm`.
+
+1. **Rights:** the principal that runs `tofu` (your account or a service principal) assigns roles, so it needs
+   _Owner_ (or _Contributor_ plus _User Access Administrator_) on the resource group. Into an existing resource group
+   (`-var resource_group_name=<rg>`), an owner of the group can grant it for the run:
+   `az role assignment create --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
+2. **State:** a storage account for the encrypted state, e.g.
+   `az storage account create -n <account> -g <rg> -l switzerlandnorth --sku Standard_LRS --min-tls-version TLS1_2 --allow-blob-public-access false`
+   and `az storage container create --auth-mode login --account-name <account> -n tfstate`; the principal needs
+   _Storage Blob Data Contributor_ on it. `backend.hcl` (not committed): `storage_account_name`,
+   `container_name = "tfstate"`, `key = "zero7-staging.tfstate"`, `use_azuread_auth = true`.
+3. **Allowed network:** the Kubernetes API and the Key Vault accept only `api_allowed_cidrs`. Use the address this
+   computer goes out with (`curl -s https://api.ipify.org`), which can differ from its public address.
+4. **Apply** ([`tofu/README.md`](tofu/README.md)):
+
+   ```bash
+   cd tofu/azure
+   export TF_VAR_state_passphrase='…'
+   tofu init -backend-config=backend.hcl
+   tofu plan -out zero7.plan -var environment=staging -var resource_group_name=<rg> -var 'api_allowed_cidrs=["<address>/32"]'
+   tofu apply zero7.plan
+   ```
+
+5. **Cluster access:** local accounts are off; `tofu` gives the principal _Azure Kubernetes Service RBAC Cluster
+   Admin_. `az aks get-credentials -g <rg> -n $(tofu output -raw cluster_name)`, then
+   `kubelogin convert-kubeconfig -l azurecli`.
+6. **Add-ons** once per cluster (pinned versions, [`kubernetes/README.md`](kubernetes/README.md#cluster-add-ons-once-per-cluster)):
+   Envoy Gateway, cert-manager with the ClusterIssuer `letsencrypt`, External Secrets with `tofu output eso_client_id`.
+7. **Overlay** `kubernetes/overlays/azure`: `DB_HOST` = `tofu output postgres_fqdn`, `vaultUrl` in
+   `clustersecretstore.yml` = `tofu output key_vault_uri`, the three hosts, `STORE_LEGAL_NAME` and `STORE_EMAIL` in
+   `zero7-shop`; for a demo `EMAIL_DISABLED: 'true'` and `PAYMENT_DEMO: 'true'` in `zero7-api`.
+8. **Roll out:** `zero7ctl deploy azure --tag <git-sha>`.
+9. **DNS:** the three hosts as A records to the Gateway address
+   (`kubectl -n zero7 get gateway zero7 -o jsonpath='{.status.addresses[0].value}'`); cert-manager then gets the
+   certificates.
+10. **Data:** the `superadmin` password is the Key Vault secret `zero7-superadmin-password` (reading it needs
+    _Key Vault Secrets User_ and an allowed address):
+
+    ```bash
+    export ZERO7_ADMIN_PASSWORD=$(az keyvault secret show --vault-name <vault> -n zero7-superadmin-password --query value -o tsv)
+    zero7ctl seed azure --api-url https://api.<domain> --sample   # base data; --sample: demo stock
+    ```
+
+11. **Remove:** `tofu destroy` (an existing resource group stays), delete the state storage account and the DNS
+    records, and take back the temporary role:
+    `az role assignment delete --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
+    The Key Vault stays soft-deleted for 90 days (purge protection); a new apply gets a new name.
 
 **Scaling:** the HorizontalPodAutoscalers of the services; the AKS cluster autoscaler adds nodes between 2 and 4
 (`tofu/azure`, size `node_vm_size`).
@@ -361,8 +425,8 @@ the pods' requests).
 **Scaling:** the HorizontalPodAutoscalers of the services; EKS Auto Mode (node pool `general-purpose`) adds and
 removes nodes itself.
 
-Options 2 to 5 are rolled out by hand the same way, from a repository checkout on an admin computer (the release
-of `zero7ctl` carries only the Compose stack; `--root` points to a checkout elsewhere):
+Options 3 to 5 (and option 2 beyond `openshift setup`) are rolled out by hand the same way, from a repository
+checkout on an admin computer (`--root` points to a checkout elsewhere):
 
 ```bash
 zero7ctl render <openshift|azure|gcp|aws> --tag <git-sha>     # check the manifests
@@ -438,6 +502,11 @@ never pulled, not checked) skip it; `--skip-signature-check` turns the check off
   `zero7ctl stock import --api-url https://api.example.ch --file stock.csv`. Stock reserved for open orders is left out (the inventory service
   books sales when an order is placed); variants without a valid GTIN are reported and skipped. The old stock
   journal of the commerce core is kept read-only as `inventory_entry_archive` (history of earlier movements).
+- **Staff users:** `zero7ctl user add` (menu: _Add a staff user_) asks for e-mail (the login), name and role and
+  copies a generated password to the clipboard; with `--api-url` it works on a cluster (password of `superadmin` in
+  `ZERO7_ADMIN_PASSWORD`). The same in the dashboard: _Settings → Administrators_. The roles come from the base data:
+  `verkauf` (till), `lager` (stock, goods receipt, stocktake) and `filialleitung` (also registers, books, discounts
+  above the limit).
 - **Cash journal check:** the pos service verifies the hash chain on request (`/pos/journal/verify`).
 - **Switching platform:** move the data (pg_dump, rclone), roll out the other overlay, change DNS
   ([`kubernetes/README.md`](kubernetes/README.md#switch-platform)).
@@ -529,6 +598,10 @@ pnpm db:populate                   # commerce migrations + base data (CHF, VAT, 
 pnpm db:migrate                    # service migrations (one schema per service locally)
 pnpm dev                           # all apps
 ```
+
+The development services run as the compose project `zero7-dev` (before v1.1 `zero7`, now the name of the
+single-host stack). Data of the old development project: `docker compose -p zero7 down --volumes` before the
+first `zero7ctl compose setup` on the same computer.
 
 | URL                               | What                                                                 |
 | --------------------------------- | -------------------------------------------------------------------- |

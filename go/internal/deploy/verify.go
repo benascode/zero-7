@@ -61,6 +61,7 @@ func (v Verifier) Verify(ctx context.Context, rel Release) (Release, error) {
 	}
 	defer cleanup()
 	pinned := Release{Registry: rel.Registry, Tag: rel.Tag, Digests: map[string]string{}}
+	fmt.Fprintf(v.Log, "-> checking the signatures of %d images (cosign)\n", len(Images))
 	for _, img := range Images {
 		ref := rel.Registry + "/" + img + ":" + rel.Tag
 		out, err := v.Run.Run(ctx, v.command(key, ref, rel.Tag))
@@ -102,6 +103,7 @@ func (v Verifier) VerifyBlob(ctx context.Context, file, sigBundle string) error 
 		cmd = Cmd{Name: v.Docker, Args: append(run, "verify-blob", "--key", "/cosign.pub", "--bundle",
 			"/blob.sigstore.json", "--rekor-threshold=0", "--timestamp-threshold=0", "/blob")}
 	}
+	cmd.Quiet = true
 	if _, err := v.Run.Run(ctx, cmd); err != nil {
 		return fmt.Errorf("signature of %s not valid: %w", filepath.Base(file), err)
 	}
@@ -156,7 +158,7 @@ func (v Verifier) command(key, ref, tag string) Cmd {
 	}
 	args = append(args, ref)
 	if v.Cosign != "" {
-		return Cmd{Name: v.Cosign, Args: args}
+		return Cmd{Name: v.Cosign, Args: args, Quiet: true}
 	}
 	run := append(v.containerArgs(), "-v", key+":/cosign.pub:ro")
 	host, _, _ := strings.Cut(ref, "/")
@@ -165,7 +167,7 @@ func (v Verifier) command(key, ref, tag string) Cmd {
 	}
 	args[2] = "/cosign.pub"
 	run = append(run, CosignImage)
-	return Cmd{Name: v.Docker, Args: append(run, args...)}
+	return Cmd{Name: v.Docker, Args: append(run, args...), Quiet: true}
 }
 
 // dockerConfigDir is the docker CLI configuration for the cosign container, or "" when the

@@ -303,7 +303,7 @@ func TestComposeDeploy(t *testing.T) {
 	if strings.Contains(up, "shop=") {
 		t.Errorf("single replica passed as scale: %s", up)
 	}
-	for _, w := range []string{"--project-name zero7-prod", "up --detach --pull always --wait --wait-timeout 300", "--force-recreate", "--scale api=6"} {
+	for _, w := range []string{"--project-name zero7 ", "up --detach --pull always --wait --wait-timeout 300", "--force-recreate", "--scale api=6"} {
 		if !strings.Contains(up, w) {
 			t.Errorf("up lacks %q: %s", w, up)
 		}

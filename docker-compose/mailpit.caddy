@@ -1,0 +1,5 @@
+# Mailpit of a .localhost stack (compose.localhost.yml): the mails the stack sent.
+mail.localhost {
+	import common
+	reverse_proxy mailpit:8025
+}

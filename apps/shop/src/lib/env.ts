@@ -53,6 +53,11 @@ const schema = z
     STORE_UID: optional.pipe(z.string().regex(SWISS_UID).optional()),
     /** Person responsible for the content (imprint). */
     STORE_REPRESENTATIVE: optional.pipe(z.string().max(200).optional()),
+    /** No mail is sent (no mail server yet): the shop promises no confirmation by e-mail. */
+    EMAIL_DISABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
   })
   .superRefine((e, ctx) => {
     if (e.NODE_ENV !== 'production') return;

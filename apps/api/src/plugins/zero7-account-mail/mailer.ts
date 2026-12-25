@@ -34,6 +34,8 @@ export interface MailSettings {
   from: string;
   /** Staging and production: STARTTLS is mandatory (no plaintext fallback). */
   requireTls: boolean;
+  /** PEM of a private CA the mail server's certificate comes from (default: public CAs). */
+  ca?: string;
 }
 
 /** Sends one e-mail; resolves false when no SMTP server is set (sending disabled). */
@@ -48,7 +50,7 @@ export function createMailer(settings: MailSettings): SendMail {
     // listens without TLS).
     secure: settings.port === 465,
     requireTLS: settings.requireTls && settings.port !== 465,
-    tls: { minVersion: 'TLSv1.2' },
+    tls: { minVersion: 'TLSv1.2', ...(settings.ca ? { ca: settings.ca } : {}) },
     auth: settings.user ? { user: settings.user, pass: settings.password ?? '' } : undefined,
   });
   return async (mail) => {

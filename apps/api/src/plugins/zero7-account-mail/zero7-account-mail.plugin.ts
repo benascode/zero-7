@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import {
   AccountRegistrationEvent,
@@ -53,6 +54,9 @@ export class Zero7AccountMailPlugin implements OnApplicationBootstrap {
       password: env.SMTP_PASSWORD,
       from: env.EMAIL_FROM,
       requireTls: !IS_DEV,
+      // The path comes from the operator's configuration (env.ts), not from user input
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      ...(env.SMTP_TLS_CA_FILE ? { ca: readFileSync(env.SMTP_TLS_CA_FILE, 'utf8') } : {}),
     });
     const urls = { shopUrl: env.SHOP_URL, apiUrl: env.PUBLIC_API_URL };
     const queue = await this.jobQueues.createQueue<AccountMailJob>({
