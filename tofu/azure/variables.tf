@@ -12,6 +12,12 @@ variable "environment" {
   }
 }
 
+variable "resource_group_name" {
+  type        = string
+  default     = null
+  description = "Existing resource group to deploy into (default: a new rg-zero7-<environment>); destroy keeps it"
+}
+
 variable "location" {
   type        = string
   default     = "switzerlandnorth"

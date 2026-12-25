@@ -1,6 +1,6 @@
 # Local development environment. Start: `pnpm infra:up`
 # Ports are bound to localhost only.
-name: zero7
+name: zero7-dev
 
 services:
   postgres:

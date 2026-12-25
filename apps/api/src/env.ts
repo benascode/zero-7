@@ -78,6 +78,8 @@ const schema = z
     SMTP_PORT: z.coerce.number().int().positive().default(587),
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
+    /** CA of a private mail server (the local Mailpit of a .localhost stack). */
+    SMTP_TLS_CA_FILE: z.string().optional(),
     // Explicit opt-out for prod-like environments without mail (e.g. CI end-to-end tests).
     EMAIL_DISABLED: z
       .enum(['true', 'false'])

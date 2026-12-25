@@ -52,6 +52,9 @@ spec:
           envFrom:
             - configMapRef: { name: zero7-shop }
           env:
+            # Without outgoing mail the confirmation page promises no e-mail.
+            - name: EMAIL_DISABLED
+              valueFrom: { configMapKeyRef: { name: zero7-api, key: EMAIL_DISABLED } }
             - name: STRIPE_PUBLISHABLE_KEY
               valueFrom:
                 {

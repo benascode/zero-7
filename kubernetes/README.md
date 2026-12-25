@@ -8,6 +8,7 @@ components.
 kubernetes/
 ├── base/            # cloud-neutral: api, worker, shop, pos-app, inventory, notification, pos, NATS,
 │                    # migration and db-setup jobs, Gateway + HTTPRoutes, HPA, PDB, NetworkPolicies
+├── addons/          # once per cluster: GatewayClass eg, ClusterIssuer letsencrypt
 ├── components/      # optional building blocks
 │   ├── external-secrets     # secrets from Key Vault / Secret Manager / Secrets Manager / Vault
 │   ├── cloudnative-pg       # PostgreSQL 19 in the cluster (OpenShift)
@@ -30,21 +31,16 @@ helm repo add external-secrets https://charts.external-secrets.io
 # Envoy Gateway (Gateway API; brings the Gateway API CRDs), then its GatewayClass "eg"
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
   -n envoy-gateway-system --create-namespace
-kubectl apply -f - <<'YAML'
-apiVersion: gateway.networking.k8s.io/v1
-kind: GatewayClass
-metadata: { name: eg }
-spec: { controllerName: gateway.envoyproxy.io/gatewayclass-controller }
-YAML
+kubectl apply -f kubernetes/addons/gatewayclass.yml
 
 # cert-manager with Gateway API support (after the CRDs above), then the ClusterIssuer
-# "letsencrypt" with the HTTP-01 solver through the Gateway:
-#   solvers: [{ http01: { gatewayHTTPRoute: { parentRefs: [{ kind: Gateway, name: zero7, namespace: zero7 }] } } }]
-helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
+# "letsencrypt" (HTTP-01 through the Gateway zero7)
+helm install cert-manager jetstack/cert-manager --version v1.22.0 -n cert-manager --create-namespace \
   --set crds.enabled=true --set config.gatewayAPI.enabled=true
+kubectl apply -f kubernetes/addons/clusterissuer-letsencrypt.yml
 
 # Cloud: External Secrets Operator with the workload identity from `tofu output`
-helm install external-secrets external-secrets/external-secrets -n external-secrets --create-namespace \
+helm install external-secrets external-secrets/external-secrets --version 3.0.0 -n external-secrets --create-namespace \
   --set serviceAccount.annotations."azure\.workload\.identity/client-id"=<eso_client_id> \
   --set-string podLabels."azure\.workload\.identity/use"=true     # Azure (label values are strings)
 #  --set serviceAccount.annotations."iam\.gke\.io/gcp-service-account"=<eso_service_account>   # GCP
@@ -124,6 +120,10 @@ pods: the autoscalers cannot scale out and rollouts wait for room.
   `postgres-statefulset` (above).
 
 ## Roll out
+
+OpenShift and OKD: `zero7ctl openshift setup` does steps 1 to 5 for a demo installation (see the
+[main README](../README.md#2-openshift--okd)); its working copy in `./zero7-openshift` is the overlay to edit
+for more. `zero7ctl seed <target>` runs step 5 (`--sample --api-url …` adds the sample stock).
 
 1. Replace the placeholders in the overlay (domains, values from `tofu output`). Mail: set `SMTP_HOST`,
    `SMTP_USER` and `EMAIL_FROM` in the ConfigMap `zero7-api` (read by api and notification; password: secret

@@ -470,7 +470,7 @@ jobs:
           --env-file "$RUNNER_TEMP/compose.env" --timeout 10m
       - name: Test data (base data, sample stock)
         run: |
-          docker compose -p zero7-prod exec -T api /nodejs/bin/node dist/scripts/populate.js
+          docker compose -p zero7 exec -T api /nodejs/bin/node dist/scripts/populate.js
           password="$(grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | cut -d= -f2-)"
           # The API sees the channel settings of populate after about 30 s; the import waits for them.
           ZERO7_ADMIN_PASSWORD="$password" "$RUNNER_TEMP/zero7ctl" stock import --sample \
@@ -500,8 +500,8 @@ jobs:
       - name: Container state and logs on failure
         if: failure()
         run: |
-          docker compose -p zero7-prod ps -a || true
-          docker compose -p zero7-prod logs --tail 100 || true
+          docker compose -p zero7 ps -a || true
+          docker compose -p zero7 logs --tail 100 || true
 
   # Main only, after all checks: pushes the images built and scanned above. The build is
   # served from the images job's cache (same Dockerfile, context and layers).

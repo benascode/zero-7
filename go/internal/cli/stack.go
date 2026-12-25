@@ -60,20 +60,17 @@ type stackOptions struct {
 }
 
 // stackRoot is the directory that holds docker-compose/: --root, else for release builds
-// ZERO7_HOME or ~/zero7, else the repository around the current directory.
-func stackRoot(o *options) (string, error) {
+// ZERO7_HOME, the stack compose init remembered (or the old place ~/zero7), else the
+// repository around the current directory.
+func stackRoot(o *options) (string, error) { return findStackRoot(o, false) }
+
+// findStackRoot: forInit also accepts a new stack in ./zero7 of the current directory.
+func findStackRoot(o *options, forInit bool) (string, error) {
 	if o.root != "" {
 		return filepath.Abs(o.root)
 	}
 	if bundleAvailable() {
-		if h := os.Getenv(homeEnv); h != "" {
-			return filepath.Abs(h)
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(home, "zero7"), nil
+		return releaseStackRoot(forInit)
 	}
 	return repoRoot(o)
 }
@@ -176,8 +173,9 @@ func newStackCmds(o *options, in *bufio.Reader, interactive bool, stdout, stderr
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Write the stack files and a settings file with new secrets (asks for name, e-mail and domain)",
-		Long: "Release builds write the stack to ~/zero7 (or " + homeEnv + "); development builds use the\n" +
-			"repository. An existing settings file is kept: its secrets protect existing data.",
+		Long: "Release builds write the stack to ./zero7 of the current folder (or " + homeEnv + ") and remember\n" +
+			"it: later commands find it from any folder. Development builds use the repository. An\n" +
+			"existing settings file is kept: its secrets protect existing data.",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error { return runInit(c, o, in, interactive, stdout, stderr) },
 	}
@@ -322,8 +320,9 @@ func newStackCmds(o *options, in *bufio.Reader, interactive bool, stdout, stderr
 	trustCmd := newTrustCmd(o, stdout, stderr)
 	stackFlags(trustCmd)
 
-	return []*cobra.Command{setupCmd, initCmd, upCmd, seedCmd, openCmd, trustCmd, passwordCmd,
-		statusCmd, logsCmd, downCmd}
+	return append([]*cobra.Command{setupCmd, initCmd, upCmd, seedCmd, openCmd, trustCmd, passwordCmd,
+		statusCmd, logsCmd, downCmd, newConfigureCmd(o, in, interactive, stdout, stderr)},
+		newLifecycleCmds(o, in, interactive, stdout, stderr)...)
 }
 
 var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
@@ -331,7 +330,7 @@ var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z
 func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, stdout, stderr io.Writer) error {
 	ctx := c.Context()
 	st := &o.st
-	root, err := stackRoot(o)
+	root, err := findStackRoot(o, true)
 	if err != nil {
 		return err
 	}
@@ -341,7 +340,7 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 	// An existing stack keeps its files until compose up has checked the new release.
 	if _, err := os.Stat(env); err == nil {
 		fmt.Fprintln(stdout, "settings kept:", env)
-		return nil
+		return rememberRelease(o, root)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -352,7 +351,10 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 		return err
 	}
 	if st.adopt != "" {
-		return adoptSettings(st.adopt, env, stdout)
+		if err := adoptSettings(st.adopt, env, stdout); err != nil {
+			return err
+		}
+		return rememberRelease(o, root)
 	}
 	tmpl, err := os.ReadFile(filepath.Join(dir, ".env.example"))
 	if err != nil {
@@ -391,8 +393,14 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 		"ZERO7_TAG": Commit, "SHOP_HOST": "www." + st.domain, "API_HOST": "api." + st.domain,
 		"POS_HOST": "kasse." + st.domain, "ACME_EMAIL": st.email,
 		"STORE_LEGAL_NAME": strings.TrimSpace(st.name), "STORE_EMAIL": st.email,
-		// No mail server yet; set SMTP_HOST and EMAIL_DISABLED=false in the settings file.
+		// No mail server yet: zero7ctl compose configure sets one up.
 		"EMAIL_DISABLED": "true", "PAYMENT_DEMO": fmt.Sprint(demo),
+	}
+	if local {
+		// Mailpit of compose.localhost.yml catches every mail (https://mail.localhost).
+		for k, v := range localMail {
+			values[k] = v
+		}
 	}
 	for _, k := range deploy.GeneratedSecrets {
 		if values[k], err = deploy.Secret(48); err != nil {
@@ -403,13 +411,13 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 	if err != nil {
 		return err
 	}
-	// One stack per computer (project zero7-prod): new secrets would lock out existing data.
+	// One stack per computer: new secrets would lock out existing data.
 	if old, err := projectVolumes(ctx, s.Run, o.docker); err != nil {
 		return err
 	} else if old != "" {
 		if !st.deleteOldData {
 			return errors.New("a zero-7 stack with data already exists on this computer (Docker volumes " +
-				deploy.ComposeProject + "_*). Keep it: zero7ctl compose init --adopt <its docker-compose/.env>. " +
+				old + "). Keep it: zero7ctl compose init --adopt <its docker-compose/.env>. " +
 				"Start empty: zero7ctl compose init --delete-old-data")
 		}
 		if interactive && !st.yes {
@@ -421,9 +429,11 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 				return errors.New("nothing deleted")
 			}
 		}
-		if _, err := s.Run.Run(ctx, deploy.Cmd{Name: o.docker, Args: []string{"compose", "--project-name",
-			deploy.ComposeProject, "down", "--volumes", "--remove-orphans"}}); err != nil {
-			return fmt.Errorf("delete the old stack: %w", err)
+		for _, p := range []string{deploy.ComposeProject, deploy.LegacyComposeProject} {
+			if _, err := s.Run.Run(ctx, deploy.Cmd{Name: o.docker, Args: []string{"compose", "--project-name",
+				p, "down", "--volumes", "--remove-orphans"}}); err != nil {
+				return fmt.Errorf("delete the old stack: %w", err)
+			}
 		}
 		// compose only warns about a volume still in use.
 		left, err := projectVolumes(ctx, s.Run, o.docker)
@@ -439,20 +449,27 @@ func runInit(c *cobra.Command, o *options, in *bufio.Reader, interactive bool, s
 		return err
 	}
 	fmt.Fprintln(stdout, "settings written with new secrets:", env)
+	if err := rememberRelease(o, root); err != nil {
+		return err
+	}
 	if !local {
 		fmt.Fprintf(stdout, "point the DNS names www., api. and kasse.%s to this host (ports 80 and 443)\n", st.domain)
 	}
 	return nil
 }
 
-// projectVolumes lists the Docker volumes of the compose project ("" when there are none).
+// projectVolumes lists the Docker volumes of the stack, also those of the old project name
+// ("" when there are none).
 func projectVolumes(ctx context.Context, run deploy.Runner, docker string) (string, error) {
-	out, err := run.Run(ctx, deploy.Cmd{Name: docker, Args: []string{"volume", "ls", "--quiet",
-		"--filter", "label=com.docker.compose.project=" + deploy.ComposeProject}})
-	if err != nil {
-		return "", fmt.Errorf("docker: %w (is Docker running?)", err)
+	var all []string
+	for _, p := range []string{deploy.ComposeProject, deploy.LegacyComposeProject} {
+		v, err := volumesOf(ctx, run, docker, p)
+		if err != nil {
+			return "", err
+		}
+		all = append(all, v...)
 	}
-	return strings.Join(strings.Fields(string(out)), " "), nil
+	return strings.Join(all, " "), nil
 }
 
 // installStackFiles writes the bundle of a release build. A repository checkout keeps its own
@@ -549,9 +566,17 @@ func runUp(ctx context.Context, o *options, stdout, stderr io.Writer) error {
 		return err
 	}
 	s.Log = stdout
-	if err := s.Deploy(ctx, rel); err != nil {
+	oldVolumes, err := migrateLegacyProject(ctx, s, o.docker, stdout)
+	if err != nil {
 		return err
 	}
+	if err := s.Deploy(ctx, rel); err != nil {
+		if len(oldVolumes) > 0 {
+			fmt.Fprintln(stdout, "the old volumes are kept:", strings.Join(oldVolumes, " "))
+		}
+		return err
+	}
+	removeVolumes(ctx, s.Run, o.docker, oldVolumes, stdout)
 	// compose status, logs and down read the deployed tag from the settings file.
 	if err := deploy.SetEnvValue(s.EnvPath(), "ZERO7_TAG", rel.Tag); err != nil {
 		return err
@@ -574,7 +599,7 @@ func runSeed(c *cobra.Command, o *options, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, "-> base data (populate)")
-	if err := stream(ctx, manage(s, env, "exec", "-T", "api", "/nodejs/bin/node", "dist/scripts/populate.js"), stdout, stderr); err != nil {
+	if err := populate(ctx, s, env, stderr); err != nil {
 		return err
 	}
 	sample := deploy.IsLocalStack(s.EnvPath())
@@ -590,26 +615,18 @@ func runSeed(c *cobra.Command, o *options, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer client.Logout(context.WithoutCancel(ctx))
-	rows, err := stock.SampleRows()
+	return importSample(ctx, client, stdout, stderr)
+}
+
+// populate loads the base data; Vendure's start-up log is shown only when it fails.
+func populate(ctx context.Context, s deploy.ComposeStack, env map[string]string, stderr io.Writer) error {
+	c := manage(s, env, "exec", "-T", "api", "/nodejs/bin/node", "dist/scripts/populate.js")
+	c.Quiet = true
+	out, err := s.Run.Run(ctx, c)
 	if err != nil {
-		return err
+		_, _ = stderr.Write(out)
+		return fmt.Errorf("populate: %w", err)
 	}
-	fmt.Fprintln(stdout, "-> sample stock")
-	sum, err := stock.Import(ctx, client, rows, stock.ImportOptions{Reference: "opening-stock:sample", Log: stderr})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "   %d products created, %d variants already there; opening stock: %d imported, %d skipped\n",
-		sum.Products, sum.Existing, sum.Imported, sum.Skipped)
-	skus := make([]string, 0, len(rows))
-	for _, r := range rows {
-		skus = append(skus, r.GTIN)
-	}
-	n, err := stock.Release(ctx, client, skus)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "-> %d sample products released to the shop (search index updates within a minute)\n", n)
 	return nil
 }
 
@@ -619,16 +636,18 @@ const caddyCA = "/data/caddy/pki/authorities/local/root.crt"
 // checkOwnStack refuses when containers of the compose project were set up from another
 // directory: one stack per computer, and they belong to another one.
 func checkOwnStack(ctx context.Context, s deploy.ComposeStack, docker string) error {
-	out, err := s.Run.Run(ctx, deploy.Cmd{Name: docker, Args: []string{"ps", "--all", "--filter",
-		"label=com.docker.compose.project=" + deploy.ComposeProject, "--format",
-		`{{.Label "com.docker.compose.project.working_dir"}}`}})
-	if err != nil {
-		return fmt.Errorf("docker: %w (is Docker running?)", err)
-	}
-	for _, d := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if d = strings.TrimSpace(d); d != "" && filepath.Clean(d) != filepath.Clean(s.Dir) {
-			return fmt.Errorf("the running zero-7 stack belongs to %s: stop it there first (zero7ctl --root %s compose down)",
-				d, filepath.Dir(d))
+	for _, p := range []string{deploy.ComposeProject, deploy.LegacyComposeProject} {
+		out, err := s.Run.Run(ctx, deploy.Cmd{Name: docker, Args: []string{"ps", "--all", "--filter",
+			"label=com.docker.compose.project=" + p, "--format",
+			`{{.Label "com.docker.compose.project.working_dir"}}`}})
+		if err != nil {
+			return fmt.Errorf("docker: %w (is Docker running?)", err)
+		}
+		for _, d := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if d = strings.TrimSpace(d); d != "" && filepath.Clean(d) != filepath.Clean(s.Dir) {
+				return fmt.Errorf("the running zero-7 stack belongs to %s: stop it there first (zero7ctl --root %s compose down)",
+					d, filepath.Dir(d))
+			}
 		}
 	}
 	return nil
@@ -667,12 +686,23 @@ func seedClient(ctx context.Context, s deploy.ComposeStack, env map[string]strin
 }
 
 func stackURLs(env map[string]string) [][2]string {
-	return [][2]string{
+	urls := [][2]string{
 		{"Shop", "https://" + env["SHOP_HOST"]},
 		{"Till", "https://" + env["POS_HOST"]},
 		{"Dashboard", "https://" + env["API_HOST"] + "/dashboard/"},
 	}
+	if env["SMTP_HOST"] == localMail["SMTP_HOST"] && deploy.IsLocalHost(env["API_HOST"]) {
+		urls = append(urls, [2]string{"Mail", "https://" + localMailHost})
+	}
+	return urls
 }
+
+// localMail sends the mails of a .localhost stack to its Mailpit (STARTTLS, the stack's CA).
+var localMail = map[string]string{"SMTP_HOST": "mailpit", "SMTP_PORT": "1025", "SMTP_USER": "", "SMTP_PASSWORD": "",
+	"SMTP_TLS_CA_FILE": "/tls/ca.crt", "EMAIL_DISABLED": "false"}
+
+// localMailHost is the web interface of Mailpit (docker-compose/mailpit.caddy).
+const localMailHost = "mail.localhost"
 
 // openBrowser starts the browser and does not wait: xdg-open may run it in the foreground.
 var openBrowser = func(c deploy.Cmd) error {

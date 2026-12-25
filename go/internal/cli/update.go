@@ -171,6 +171,9 @@ func runUpdate(ctx context.Context, o *options, stdout, stderr io.Writer) error 
 		return nil
 	}
 	s, err := composeStack(o, stderr)
+	if errors.Is(err, errNoStack) {
+		return nil // only clusters, no compose stack on this computer
+	}
 	if err != nil {
 		return err
 	}

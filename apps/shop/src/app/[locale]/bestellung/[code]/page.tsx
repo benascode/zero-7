@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Shell } from '@/components/catalog-page';
 import { OrderSummary } from '@/components/order-summary';
 import { activeCustomer } from '@/lib/account';
+import { env } from '@/lib/env';
 import { orderByCode } from '@/lib/order';
 
 type Props = { params: Promise<{ locale: string; code: string }> };
@@ -23,6 +24,8 @@ export default async function OrderPage({ params }: Props) {
     const customer = await activeCustomer().catch(() => null);
     if (!customer || customer.emailAddress !== order.customer?.emailAddress) notFound();
   }
+  // Without outgoing mail the page promises neither a confirmation nor a notice by e-mail.
+  const mailOn = !env().EMAIL_DISABLED;
   return (
     <Shell title={t('title')}>
       <div className="grid gap-10 lg:grid-cols-[1fr_22rem]">
@@ -31,9 +34,11 @@ export default async function OrderPage({ params }: Props) {
           <p>
             {t('number')} <strong className="tabular-nums">{order.code}</strong>
           </p>
-          <p className="text-muted">{t('mail', { email: order.customer?.emailAddress ?? '' })}</p>
+          {mailOn && (
+            <p className="text-muted">{t('mail', { email: order.customer?.emailAddress ?? '' })}</p>
+          )}
           <p className="rounded-[var(--radius-card)] bg-white p-5 ring-1 ring-line">
-            {t('pickup')}
+            {t(mailOn ? 'pickup' : 'pickupNoMail')}
           </p>
         </div>
         <OrderSummary order={order} />

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -25,11 +26,17 @@ func TestMenu(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	var out, errOut bytes.Buffer
-	in := bufio.NewReader(strings.NewReader("42\n\n7\n0\n"))
+	status := 0
+	for i, it := range menuItems {
+		if strings.Join(it.args, " ") == "compose status" {
+			status = i + 1
+		}
+	}
+	in := bufio.NewReader(strings.NewReader(fmt.Sprintf("42\n\n%d\n0\n", status)))
 	if code := runMenu(context.Background(), in, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	for _, want := range []string{"zero7ctl v1.0.0 (0123456789ab)", "1  Set up and start the stack", "unknown choice \"42\"",
+	for _, want := range []string{"zero7ctl v1.0.0 (0123456789ab)", " 1  Set up and start the stack", "unknown choice \"42\"",
 		"== Show the status (zero7ctl compose status)", "== done"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in\n%s", want, out.String())

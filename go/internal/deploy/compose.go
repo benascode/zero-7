@@ -17,10 +17,14 @@ import (
 	"github.com/benascode/zero-7/go/internal/pki"
 )
 
-// ComposeProject is the Compose project name of the production stack. It differs
-// from the development stack (docker-compose/compose.dev.yml, project "zero7") so both can share
-// a host without touching each other's containers and volumes.
-const ComposeProject = "zero7-prod"
+// ComposeProject is the Compose project name of the stack. It differs from the development
+// stack (docker-compose/compose.dev.yml, project "zero7-dev") so both can share a host without
+// touching each other's containers and volumes.
+const ComposeProject = "zero7"
+
+// LegacyComposeProject is the project name of stacks set up before v1.1; compose up moves
+// their data to ComposeProject.
+const LegacyComposeProject = "zero7-prod"
 
 // ComposeStack deploys the single-host stack in docker-compose/ with Docker Compose.
 type ComposeStack struct {
@@ -194,7 +198,7 @@ func CertPending(composeDir string) bool {
 }
 
 // TLSHosts are the services of the compose stack that serve the private certificate.
-var TLSHosts = []string{"postgres", "nats"}
+var TLSHosts = []string{"postgres", "nats", "mailpit"}
 
 // deployedCertFile records the digest of the certificate the running stack uses.
 const deployedCertFile = ".deployed-cert"

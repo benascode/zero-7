@@ -27,9 +27,13 @@ func fakeRelease(t *testing.T) string {
 	oldAvail, oldInstall, oldCommit, oldVersion := bundleAvailable, installBundle, Commit, Version
 	t.Cleanup(func() { bundleAvailable, installBundle, Commit, Version = oldAvail, oldInstall, oldCommit, oldVersion })
 	bundleAvailable = func() bool { return true }
+	repo, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
 	installBundle = func(root string) error {
 		for _, p := range bundle.Paths {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", p))
+			data, err := os.ReadFile(filepath.Join(repo, p))
 			if err != nil {
 				return err
 			}
@@ -79,7 +83,7 @@ func TestInitWritesSettingsOnce(t *testing.T) {
 	}
 	for k, want := range map[string]string{"ZERO7_TAG": testCommit, "SHOP_HOST": "www.localhost", "API_HOST": "api.localhost",
 		"POS_HOST": "kasse.localhost", "STORE_LEGAL_NAME": "Kinder & Co", "STORE_EMAIL": "shop@example.com",
-		"EMAIL_DISABLED": "true", "PAYMENT_DEMO": "true"} {
+		"EMAIL_DISABLED": "false", "SMTP_HOST": "mailpit", "SMTP_TLS_CA_FILE": "/tls/ca.crt", "PAYMENT_DEMO": "true"} {
 		if env[k] != want {
 			t.Errorf("%s = %q, want %q", k, env[k], want)
 		}
@@ -168,7 +172,7 @@ func TestUpDeploysTheReleaseOfThisBuild(t *testing.T) {
 		if slices.Contains(c.Args, "verify") && strings.Contains(args, ":"+testCommit) {
 			verified++
 		}
-		if strings.Contains(args, "compose --project-name zero7-prod --project-directory "+filepath.Join(home, "docker-compose")) &&
+		if strings.Contains(args, "compose --project-name zero7 --project-directory "+filepath.Join(home, "docker-compose")) &&
 			slices.Contains(c.Args, "up") && slices.Contains(c.Env, "ZERO7_TAG="+testCommit) {
 			up = true
 		}
@@ -294,7 +298,7 @@ func TestInitProtectsTheDataOfAnotherStack(t *testing.T) {
 	}
 	down := false
 	for _, c := range rec.calls {
-		down = down || strings.Join(c.Args, " ") == "compose --project-name zero7-prod down --volumes --remove-orphans"
+		down = down || strings.Join(c.Args, " ") == "compose --project-name zero7 down --volumes --remove-orphans"
 	}
 	if !down {
 		t.Errorf("old stack not removed: %v", rec.calls)

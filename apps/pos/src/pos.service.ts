@@ -175,6 +175,23 @@ export interface SessionReceipt {
   returned: boolean;
 }
 
+/** A receipt found by the till's search (any register, newest first). */
+export interface FoundReceipt {
+  number: string;
+  kind: ReceiptKind;
+  payment: PaymentMethod;
+  payableRappen: number;
+  createdAt: string;
+  registerName: string;
+}
+
+/** What the drawer of the open session should hold: float plus net cash (spec closing). */
+export interface SessionCash {
+  openingFloatRappen: number;
+  cashRappen: number;
+  expectedCashRappen: number;
+}
+
 export interface ClosingReport {
   sessionId: string;
   registerId: string;
@@ -502,6 +519,31 @@ export class PosService {
     });
   }
 
+  /**
+   * Releases the device from its register (store management): the register has no device
+   * until one is paired again. Refused while the register has an open session.
+   */
+  async unpairDevice(registerId: string, token: string, staffId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      // The register row is the lock against a session opened (or a device paired) meanwhile.
+      const [paired] = await tx.query(
+        `SELECT 1 FROM "register" WHERE "id" = $1 AND "device_token_hash" = $2 FOR UPDATE`,
+        [registerId, sha256(token)],
+      );
+      if (!paired) throw new ConflictException('this device is not paired with the register');
+      const [open] = await tx.query(
+        `SELECT 1 FROM "cash_session" WHERE "register_id" = $1 AND "closed_at" IS NULL`,
+        [registerId],
+      );
+      if (open) throw new ConflictException('close the register first');
+      await tx.query(
+        `UPDATE "register" SET "device_token_hash" = NULL, "paired_at" = NULL WHERE "id" = $1`,
+        [registerId],
+      );
+      await this.journal(tx, 'device-unpaired', { registerId, staffId });
+    });
+  }
+
   /** The register this device is paired with (device token from its cookie), or null. */
   async deviceRegister(token: string | undefined): Promise<Register | null> {
     if (!token) return null;
@@ -536,6 +578,8 @@ export class PosService {
       throw new ForbiddenException('this device is not paired with the register');
     }
     return this.db.transaction(async (tx) => {
+      // Same lock as unpairDevice: unpairing waits for this session, or this waits for it.
+      await tx.query(`SELECT 1 FROM "register" WHERE "id" = $1 FOR UPDATE`, [registerId]);
       const register = await this.register(tx, registerId);
       if (!register.cashDrawer && openingFloatRappen !== 0) {
         throw new UnprocessableEntityException('only the central register has a cash float');
@@ -1789,6 +1833,62 @@ export class PosService {
     return receipt;
   }
 
+  /** Expected cash of the device's open session, shown before the drawer is counted. */
+  async sessionCash(sessionId: string, deviceRegisterId: string): Promise<SessionCash> {
+    return this.db.transaction(async (tx) => {
+      await this.assertSessionOnDevice(tx, sessionId, deviceRegisterId);
+      const [row] = await tx.query<{ opening_float: number; cash: string | null }>(
+        `SELECT s."opening_float",
+           (SELECT sum(r."payable") FROM "receipt" r
+             WHERE r."session_id" = s."id" AND r."payment" = 'cash') AS "cash"
+           FROM "cash_session" s WHERE s."id" = $1 AND s."closed_at" IS NULL`,
+        [sessionId],
+      );
+      if (!row) throw new ConflictException('session is closed');
+      const cash = Number(row.cash ?? 0);
+      return {
+        openingFloatRappen: row.opening_float,
+        cashRappen: cash,
+        expectedCashRappen: row.opening_float + cash,
+      };
+    });
+  }
+
+  /**
+   * Sales whose number starts with the prefix (empty: all), newest first: the till picks
+   * the receipt for a return from this list.
+   */
+  async findReceipts(prefix: string, limit: number): Promise<FoundReceipt[]> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx.query<{
+        number: string;
+        kind: ReceiptKind;
+        payment: PaymentMethod;
+        payable: number;
+        created_at: Date;
+        register_name: string;
+      }>(
+        `SELECT r."number", r."kind", r."payment", r."payable", r."created_at",
+                g."name" AS "register_name"
+           FROM "receipt" r
+           JOIN "cash_session" s ON s."id" = r."session_id"
+           JOIN "register" g ON g."id" = s."register_id"
+          WHERE r."kind" = 'sale' AND r."number" LIKE $1
+          ORDER BY r."created_at" DESC, r."number" DESC
+          LIMIT $2`,
+        [`${prefix}%`, limit],
+      );
+      return rows.map((r) => ({
+        number: r.number,
+        kind: r.kind,
+        payment: r.payment,
+        payableRappen: r.payable,
+        createdAt: r.created_at.toISOString(),
+        registerName: r.register_name,
+      }));
+    });
+  }
+
   /** Receipts of the device's open session, newest first, with storno/return state. */
   async sessionReceipts(sessionId: string, deviceRegisterId: string): Promise<SessionReceipt[]> {
     return this.db.transaction(async (tx) => {
@@ -2093,16 +2193,23 @@ export class PosService {
   /** Closes a session with the counted cash and returns the daily closing (Z report). */
   async closeSession(
     sessionId: string,
-    countedCashRappen: number,
+    counted: number | undefined,
     staffId: string,
     deviceRegisterId: string,
+    /** The expected cash the cashier counted against: refused when sales changed it since. */
+    seenExpectedRappen?: number,
   ): Promise<ClosingReport> {
     // Only the session's own device settles and closes it, and only a valid closing.
+    const countedCashRappen = counted ?? 0;
     await this.db.transaction(async (tx) => {
       await this.assertSessionOnDevice(tx, sessionId, deviceRegisterId);
       const register = await this.register(tx, deviceRegisterId);
       if (!register.cashDrawer && countedCashRappen !== 0) {
         throw new UnprocessableEntityException('only the central register counts cash');
+      }
+      // No silent zero: the central register is closed with the counted amount.
+      if (register.cashDrawer && counted === undefined) {
+        throw new UnprocessableEntityException('count the cash in the drawer first');
       }
     });
     await this.settleRunningPayments(sessionId, deviceRegisterId);
@@ -2147,6 +2254,9 @@ export class PosService {
         }
       }
       const expected = session.opening_float + byPayment.cash;
+      if (seenExpectedRappen !== undefined && seenExpectedRappen !== expected) {
+        throw new ConflictException('the expected cash has changed');
+      }
       const closed = one(
         await tx.query<{ closed_at: Date }>(
           `UPDATE "cash_session" SET "closed_at" = now(), "closed_by" = $2, "counted_cash" = $3,

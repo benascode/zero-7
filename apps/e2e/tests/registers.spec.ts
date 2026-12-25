@@ -59,12 +59,26 @@ test('store management creates registers and pairs a device that sells', async (
   await device.getByPlaceholder(/Code/).fill(code);
   await device.getByRole('button', { name: 'Koppeln' }).click();
 
-  // A session left open by an earlier run is closed first.
+  // Closing is its own step: count the drawer (default: what should be in it), confirm a difference.
   const open = device.getByRole('heading', { name: /öffnen$/ });
   const close = device.getByRole('button', { name: 'Kasse schliessen' });
+  const closing = device.getByRole('region', { name: 'Kassenabschluss' });
+  const closeRegister = async (counted?: string) => {
+    await close.click();
+    const expected = closing.locator('div', { hasText: 'Soll in der Schublade' }).locator('dd');
+    await expect(expected).toBeVisible();
+    await closing
+      .getByLabel('Gezähltes Bargeld (CHF)')
+      .fill(counted ?? (await expected.innerText()).replace(/[^\d.]/g, ''));
+    const recount = closing.getByLabel('Nachgezählt – Differenz so buchen');
+    if (await recount.isVisible()) await recount.check();
+    await closing.getByRole('button', { name: 'Kasse jetzt schliessen' }).click();
+  };
+
+  // A session left open by an earlier run is closed first.
   await expect(open.or(close)).toBeVisible();
   if (await close.isVisible()) {
-    await close.click();
+    await closeRegister();
     await expect(open).toBeVisible();
   }
   await device.getByLabel('Wechselgeld in der Schublade (CHF)').fill('200');
@@ -77,6 +91,10 @@ test('store management creates registers and pairs a device that sells', async (
   await scan();
   await expect(device.getByRole('status')).toContainText('hinzugefügt');
   await device.getByRole('button', { name: 'Bar', exact: true }).click();
+  await device
+    .getByRole('region', { name: 'Barzahlung' })
+    .getByRole('button', { name: 'Passend' })
+    .click();
   const paid = device.getByRole('status');
   await expect(paid).toContainText(/Beleg \S+: CHF\s\S+ bezahlt/);
   const payable = rappenOf(await paid.innerText());
@@ -138,8 +156,7 @@ test('store management creates registers and pairs a device that sells', async (
   expect(rappenOf(await paid.innerText())).toBe(payable);
 
   // The drawer holds the float; the sale went back: no difference.
-  await device.getByPlaceholder('Gezählt CHF').fill('200.00');
-  await close.click();
+  await closeRegister('200.00');
   await expect(device.getByText(/Letzter Abschluss: \d+ Belege/)).toBeVisible();
   await expect(device.getByText(/Differenz CHF\s*0\.00/)).toBeVisible();
 

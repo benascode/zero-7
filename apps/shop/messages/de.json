@@ -132,7 +132,8 @@
     "thanks": "Vielen Dank, {name}!",
     "number": "Bestellnummer",
     "mail": "Die Bestätigung geht an {email}.",
-    "pickup": "Wir melden uns per E-Mail, sobald Ihre Bestellung im Laden an der Uraniastrasse 35 bereitliegt. Bitte bringen Sie die Bestellnummer mit."
+    "pickup": "Wir melden uns per E-Mail, sobald Ihre Bestellung im Laden an der Uraniastrasse 35 bereitliegt. Bitte bringen Sie die Bestellnummer mit.",
+    "pickupNoMail": "Bitte bringen Sie die Bestellnummer mit, wenn Sie die Bestellung im Laden abholen."
   },
   "account": {
     "title": "Konto",

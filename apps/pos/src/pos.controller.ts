@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -19,7 +20,9 @@ import { z } from 'zod';
 import {
   PosService,
   type ClosingReport,
+  type FoundReceipt,
   type Receipt,
+  type SessionCash,
   type ReceiptAccess,
   type Refundable,
   type Register,
@@ -56,7 +59,19 @@ const openInput = z.object({
   registerId: z.uuid(),
   openingFloatRappen: rappenAmount.default(0),
 });
-const closeInput = z.object({ countedCashRappen: rappenAmount.default(0) });
+const closeInput = z.object({
+  countedCashRappen: rappenAmount.optional(),
+  expectedCashRappen: z.number().int().min(-100_000_000).max(100_000_000).optional(),
+});
+/** Number prefix of the receipt search, e.g. 2026 or 2026-0001. */
+const receiptSearch = z.object({
+  q: z
+    .string()
+    .trim()
+    .regex(/^(?:\d{0,4}|\d{4}-\d{0,6})$/)
+    .default(''),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
 const discountInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('percent'), basisPoints: z.number().int().min(1).max(10_000) }),
   z.object({ kind: z.literal('amount'), rappen: z.number().int().positive().max(100_000_000) }),
@@ -177,6 +192,27 @@ export class PosController {
     return register;
   }
 
+  /** Store management releases this device from its register (unpair or switch). */
+  @Post('device/unpair')
+  @HttpCode(204)
+  @RequirePermission('ManagePos')
+  async unpair(
+    @Req() req: StaffRequest,
+    @Res({ passthrough: true }) res: CookieResponse,
+  ): Promise<void> {
+    const register = await this.deviceRegister(req);
+    await this.pos.unpairDevice(
+      register.id,
+      deviceToken(req.headers.cookie) ?? '',
+      staffOf(req).userId,
+    );
+    const secure = this.env.APP_ENV === 'dev' || this.env.APP_ENV === 'test' ? '' : '; Secure';
+    res.setHeader(
+      'Set-Cookie',
+      `${DEVICE_COOKIE}=; Path=/pos; Max-Age=0; HttpOnly; SameSite=Strict${secure}`,
+    );
+  }
+
   /** Connects a Stripe Terminal reader (code from its screen; test mode: simulated). */
   @Post('registers/:id/reader')
   @RequirePermission('ManagePos')
@@ -241,7 +277,13 @@ export class PosController {
     @Req() req: StaffRequest,
   ): Promise<ClosingReport> {
     const device = await this.deviceRegister(req);
-    return this.pos.closeSession(id, body.countedCashRappen, staffOf(req).userId, device.id);
+    return this.pos.closeSession(
+      id,
+      body.countedCashRappen,
+      staffOf(req).userId,
+      device.id,
+      body.expectedCashRappen,
+    );
   }
 
   @Post('receipts')
@@ -267,6 +309,27 @@ export class PosController {
   ): Promise<Receipt> {
     const device = await this.deviceRegister(req);
     return this.pos.refund(body, staffOf(req).userId, device.id);
+  }
+
+  /** Expected cash of the open session (shown before the drawer is counted). */
+  @Get('sessions/:id/cash')
+  @RequirePermission('SellAtPos')
+  async sessionCash(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: StaffRequest,
+  ): Promise<SessionCash> {
+    return this.pos.sessionCash(id, (await this.deviceRegister(req)).id);
+  }
+
+  /** Sales by number prefix, newest first, for a return (paired devices only). */
+  @Get('receipts')
+  @RequirePermission('SellAtPos')
+  async findReceipts(
+    @Query(new ZodPipe(receiptSearch)) query: z.output<typeof receiptSearch>,
+    @Req() req: StaffRequest,
+  ): Promise<FoundReceipt[]> {
+    await this.deviceRegister(req);
+    return this.pos.findReceipts(query.q, query.limit);
   }
 
   @Get('sessions/:id/receipts')

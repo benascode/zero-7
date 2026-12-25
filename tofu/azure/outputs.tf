@@ -4,7 +4,7 @@ output "cluster_name" {
 }
 
 output "resource_group" {
-  value = azurerm_resource_group.main.name
+  value = local.resource_group_name
 }
 
 output "postgres_fqdn" {

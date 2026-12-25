@@ -118,6 +118,12 @@ func trust(ctx context.Context, o *options, s deploy.ComposeStack, path string, 
 		return fmt.Errorf("trust %s: %w", path, err)
 	}
 	fmt.Fprintln(stdout, "local CA trusted: restart the browser, then zero7ctl compose open")
+	if trustGOOS == "darwin" || trustGOOS == "windows" {
+		// Chrome reads the system store only with this switch on (on by default, but often off).
+		fmt.Fprintln(stdout, "Chrome still warns? Open chrome://certificate-manager/localcerts, turn on \"Use imported\n"+
+			"local certificates from your operating system\", then chrome://restart. Else import "+path+"\n"+
+			"under chrome://certificate-manager/localcerts/usercerts (Trusted certificates).")
+	}
 	return nil
 }
 

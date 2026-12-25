@@ -91,6 +91,9 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ['cash is only accepted at the central register', msg('Bargeld nur an der zentralen Kasse')],
   ['register already has an open session', msg('Diese Kasse ist bereits geöffnet')],
   ['session is closed', msg('Die Kasse ist geschlossen')],
+  ['close the register first', msg('Zuerst die Kasse schliessen')],
+  ['count the cash in the drawer first', msg('Zuerst das Bargeld in der Schublade zählen')],
+  ['the expected cash has changed', msg('Der Sollbetrag hat sich geändert – bitte neu zählen')],
   ['session is already closed', msg('Die Kasse ist bereits geschlossen')],
   ['only the central register has a cash float', msg('Wechselgeld nur an der zentralen Kasse')],
   ['only the central register counts cash', msg('Bargeld wird nur an der zentralen Kasse gezählt')],
@@ -254,11 +257,46 @@ export const openSession = (registerId: string, openingFloatRappen: number) =>
     body: { registerId, openingFloatRappen },
   });
 
-export const closeSession = (sessionId: string, countedCashRappen: number) =>
+/**
+ * Closes the session; the central register sends the counted cash (required there) and the
+ * expected cash shown, which the service checks against its own.
+ */
+export const closeSession = (
+  sessionId: string,
+  countedCashRappen?: number,
+  expectedCashRappen?: number,
+) =>
   call<ClosingReport>(`/sessions/${encodeURIComponent(sessionId)}/close`, {
     method: 'POST',
-    body: { countedCashRappen },
+    body: { countedCashRappen, expectedCashRappen },
   });
+
+/** What the drawer should hold before it is counted. */
+export interface SessionCash {
+  openingFloatRappen: number;
+  cashRappen: number;
+  expectedCashRappen: number;
+}
+
+export const fetchSessionCash = (sessionId: string) =>
+  call<SessionCash>(`/sessions/${encodeURIComponent(sessionId)}/cash`);
+
+/** A sale found by number prefix (any register), newest first. */
+export interface FoundReceipt {
+  number: string;
+  payment: PaymentMethod;
+  payableRappen: number;
+  createdAt: string;
+  registerName: string;
+}
+
+export const findReceipts = (prefix: string, limit = 20) =>
+  call<FoundReceipt[]>(
+    `/receipts?${new URLSearchParams({ q: prefix, limit: String(limit) }).toString()}`,
+  );
+
+/** Store management releases this device from its register (then pair it anew). */
+export const unpairDevice = () => call<null>('/device/unpair', { method: 'POST', body: {} });
 
 export const fetchSessionReceipts = (sessionId: string) =>
   call<SessionReceipt[]>(`/sessions/${encodeURIComponent(sessionId)}/receipts`);

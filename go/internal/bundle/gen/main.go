@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -23,7 +24,26 @@ func run() error {
 	if err := os.RemoveAll("files"); err != nil {
 		return err
 	}
-	for _, name := range bundle.Paths {
+	names := append([]string(nil), bundle.Paths...)
+	for _, tree := range bundle.Trees {
+		err := filepath.WalkDir(filepath.Join(root, tree), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			if d.Type().IsRegular() && bundle.Bundled(filepath.ToSlash(rel)) {
+				names = append(names, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			return err

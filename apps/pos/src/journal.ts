@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 
 /** Kinds of entries in the cash journal (append-only). */
-export type JournalKind = 'session-opened' | 'receipt' | 'session-closed' | 'device-paired';
+export type JournalKind =
+  'session-opened' | 'receipt' | 'session-closed' | 'device-paired' | 'device-unpaired';
 
 /** JSON with sorted keys, so the hash does not depend on property order. */
 export function canonicalJson(value: unknown): string {

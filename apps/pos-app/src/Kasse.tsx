@@ -15,6 +15,9 @@ import {
   createPairing,
   createReceipt,
   fetchPayment,
+  fetchSessionCash,
+  unpairDevice,
+  type SessionCash,
   fetchSettings,
   presentTestCard,
   startPayment,
@@ -31,6 +34,7 @@ import {
   type Register,
 } from './api/pos';
 import { cartReducer, cartTotal, cartTotals } from './cart';
+import { CashPanel, ClosingPanel } from './CashPanels';
 import { DiscountEditor } from './DiscountEditor';
 import { PaymentPanel } from './PaymentPanel';
 import { ReceiptView } from './ReceiptView';
@@ -116,8 +120,18 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   const locked = sale !== null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [report, setReport] = useState<ClosingReport | null>(null);
+  // Cash sale: the amount handed over is entered before the sale is booked.
+  const [cashOpen, setCashOpen] = useState(false);
+  const changeDue = useRef<number | null>(null);
+  // Closing as its own step: the expected cash is shown before the drawer is counted.
+  const [closing, setClosing] = useState<SessionCash | 'loading' | null>(null);
   const totals = cartTotals(lines, receiptDiscount);
   const total = rappen(totals?.totalRappen ?? 0);
+  // A changed sale ends the cash entry, articles in the cart end the closing: their amounts are stale.
+  useEffect(() => setCashOpen(false), [total]);
+  useEffect(() => {
+    if (lines.length > 0) setClosing(null);
+  }, [lines.length]);
   // Any discount entered needs a reason, also one that rounds to nothing.
   const discounted = receiptDiscount !== undefined || lines.some((l) => l.discount);
   // The pos service enforces the limit; the till only warns cashiers in advance.
@@ -212,6 +226,8 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
   }, [active, locked, registerKnown]);
   const paired = useCallback((r: Register) => {
     deviceRequest.current++;
+    // A failed attempt before must not stay on screen.
+    setNotice(null);
     setRegister(r);
   }, []);
 
@@ -469,12 +485,21 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
     dispatch({ type: 'clear' });
     resetDiscounts();
     setLastReceipt(receipt.number);
+    const change = current.payment === 'cash' ? changeDue.current : null;
+    changeDue.current = null;
+    const params = {
+      number: receipt.number,
+      amount: chf(rappen(receipt.payableRappen)),
+    };
     setNotice({
       kind: 'ok',
-      text: t('Beleg {number}: {amount} bezahlt', {
-        number: receipt.number,
-        amount: chf(rappen(receipt.payableRappen)),
-      }),
+      text:
+        change !== null && change > 0
+          ? t('Beleg {number}: {amount} bezahlt · Rückgeld {change}', {
+              ...params,
+              change: chf(rappen(change)),
+            })
+          : t('Beleg {number}: {amount} bezahlt', params),
     });
   }
 
@@ -658,6 +683,24 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
         >
           {t('Kasse öffnen')}
         </button>
+        {canManage && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await unpairDevice();
+                deviceRequest.current++;
+                setReport(null);
+                setNotice(null);
+                setRegister(null);
+              })
+            }
+            className="min-h-12 rounded-2xl border border-line text-muted disabled:opacity-30"
+          >
+            {t('Gerät lösen oder andere Kasse wählen')}
+          </button>
+        )}
         {notice && <p className="text-bad">{notice.text}</p>}
       </form>
     );
@@ -904,7 +947,19 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
             {busy ? t('Zahlung läuft …') : t('Zahlung erneut senden')}
           </button>
         )}
-        <div className={`mt-6 grid grid-cols-2 gap-3 ${locked ? 'hidden' : ''}`}>
+        {cashOpen && !locked && (
+          <CashPanel
+            dueRappen={roundTo5Rappen(total)}
+            busy={busy}
+            onCancel={() => setCashOpen(false)}
+            onPay={(change) => {
+              changeDue.current = change;
+              setCashOpen(false);
+              pay('cash');
+            }}
+          />
+        )}
+        <div className={`mt-6 grid grid-cols-2 gap-3 ${locked || cashOpen ? 'hidden' : ''}`}>
           {PAYMENT_METHODS.filter((m) => !m.cashOnly || register.cashDrawer).map((m) => (
             <button
               key={m.id}
@@ -917,7 +972,7 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
                 (m.id !== 'cash' && !settings) ||
                 (m.id === 'card' && viaStripe && !register.cardReader)
               }
-              onClick={() => pay(m.id)}
+              onClick={() => (m.id === 'cash' ? setCashOpen(true) : pay(m.id))}
               className="min-h-16 rounded-2xl bg-ink text-lg font-medium text-cream active:bg-ink/80 disabled:opacity-30"
             >
               {t(m.label)}
@@ -986,51 +1041,74 @@ export function Kasse({ active, canManage }: { active: boolean; canManage: boole
           />
         )}
 
-        <form
-          className="mt-6 flex gap-2 border-t border-line pt-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            // Checked again at the moment of closing: another tab may have one open.
-            if (loadPendingRefund(register.id)) {
-              setRefundPending(true);
-              return;
-            }
-            void run(async () => {
-              const closing = await closeSession(
-                sessionId,
-                register.cashDrawer ? toRappen(amount) : 0,
-              );
-              setAmount('');
-              setReport(closing);
-              setNotice(null);
-              setSessionId(null);
-              setLastReceipt(null);
-            });
-          }}
-        >
-          {register.cashDrawer && (
-            <>
-              <label htmlFor="counted" className="sr-only">
-                {t('Gezähltes Bargeld (CHF)')}
-              </label>
-              <input
-                id="counted"
-                inputMode="decimal"
-                placeholder={t('Gezählt CHF')}
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="min-h-12 w-32 rounded-xl border border-line px-3"
-              />
-            </>
+        <div className="mt-6 border-t border-line pt-4">
+          {closing ? (
+            <ClosingPanel
+              key={closing === 'loading' ? 'loading' : closing.expectedCashRappen}
+              cash={closing === 'loading' ? null : closing}
+              cashDrawer={register.cashDrawer}
+              busy={busy}
+              onCancel={() => setClosing(null)}
+              onClose={(counted) => {
+                // Checked again at the moment of closing: another tab may have one open.
+                if (loadPendingRefund(register.id)) {
+                  setRefundPending(true);
+                  setClosing(null);
+                  return;
+                }
+                const shown = closing === 'loading' ? null : closing;
+                void run(async () => {
+                  // Sales or refunds since the panel opened change what belongs in the drawer.
+                  const fresh = await fetchSessionCash(sessionId);
+                  if (shown && fresh.expectedCashRappen !== shown.expectedCashRappen) {
+                    setClosing(fresh);
+                    setNotice({
+                      kind: 'error',
+                      text: t('Der Sollbetrag hat sich geändert – bitte neu zählen'),
+                    });
+                    return;
+                  }
+                  try {
+                    setReport(
+                      await closeSession(
+                        sessionId,
+                        counted,
+                        register.cashDrawer ? fresh.expectedCashRappen : undefined,
+                      ),
+                    );
+                  } catch (e) {
+                    // A sale between the check and the closing: show the new amount.
+                    setClosing(await fetchSessionCash(sessionId).catch(() => fresh));
+                    throw e;
+                  }
+                  setClosing(null);
+                  setNotice(null);
+                  setSessionId(null);
+                  setLastReceipt(null);
+                });
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              disabled={lines.length > 0 || busy || locked || refundPending}
+              onClick={() => {
+                setClosing('loading');
+                void run(async () => {
+                  try {
+                    setClosing(await fetchSessionCash(sessionId));
+                  } catch (e) {
+                    setClosing(null);
+                    throw e;
+                  }
+                });
+              }}
+              className="min-h-12 w-full rounded-2xl border border-line text-muted disabled:opacity-30"
+            >
+              {t('Kasse schliessen')}
+            </button>
           )}
-          <button
-            type="submit"
-            disabled={lines.length > 0 || busy || refundPending}
-            className="min-h-12 flex-1 rounded-2xl border border-line text-muted disabled:opacity-30"
-          >
-            {t('Kasse schliessen')}
-          </button>
-        </form>
+        </div>
       </aside>
     </div>
   );

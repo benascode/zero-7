@@ -21,10 +21,60 @@ var Paths = []string{
 	"docker-compose/compose.yml",
 	"docker-compose/compose.localhost.yml",
 	"docker-compose/Caddyfile",
+	"docker-compose/mailpit.caddy",
 	"docker-compose/nats.conf",
 	"docker-compose/.env.example",
 	"docker-compose/zero7-autoscale.service",
 	"kubernetes/base/db/setup.sql",
+}
+
+// Trees are folders whose manifests go into the bundle too (zero7ctl openshift setup works on
+// a copy). Only Bundled files: local secret files (*.env) never.
+var Trees = []string{"kubernetes"}
+
+// Bundled reports whether a file of a Tree goes into the bundle.
+func Bundled(name string) bool {
+	switch path.Ext(name) {
+	case ".yml", ".sql", ".example":
+		return true
+	}
+	return false
+}
+
+// TreeFiles lists the bundled files below a Tree (slash paths from the repository root).
+func TreeFiles(tree string) ([]string, error) {
+	if files == nil {
+		return nil, errors.New("this zero7ctl build carries no stack files (use a release build or --root)")
+	}
+	var names []string
+	err := fs.WalkDir(files, tree, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && Bundled(name) {
+			names = append(names, name)
+		}
+		return nil
+	})
+	return names, err
+}
+
+// InstallTree writes the bundled files of a Tree below root.
+func InstallTree(root, tree string) error {
+	names, err := TreeFiles(tree)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		data, err := Read(name)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(filepath.Join(root, filepath.FromSlash(name)), data); err != nil {
+			return fmt.Errorf("install %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // files holds Paths in release builds (build tag bundle, see embed.go) and is nil otherwise.

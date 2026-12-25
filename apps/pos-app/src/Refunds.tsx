@@ -5,6 +5,8 @@ import {
   createRefund,
   fetchRefundable,
   fetchSessionReceipts,
+  findReceipts,
+  type FoundReceipt,
   type PaymentMethod,
   type Refundable,
   type RefundRequest,
@@ -21,6 +23,10 @@ const PAYMENT_LABELS: ReadonlyMap<PaymentMethod, MessageKey> = new Map([
 
 /** Suggestions; any other reason can be typed. */
 const REASONS: readonly MessageKey[] = ['Falsch erfasst', 'Umtausch', 'Defekt', 'Passt nicht'];
+
+/** A receipt number (2026-000123) and what the search accepts while it is typed. */
+const RECEIPT_NUMBER = /^\d{4}-\d{6}$/;
+const RECEIPT_PREFIX = /^(?:\d{0,4}|\d{4}-\d{0,6})$/;
 
 interface Props {
   mode: 'receipts' | 'return';
@@ -350,26 +356,59 @@ function Return({
   busy: boolean;
   send: Send;
 }) {
-  const { t, tr, chf } = useI18n();
+  const { t, tr, chf, tag } = useI18n();
   const [number, setNumber] = useState('');
   const [found, setFound] = useState<Refundable | null>(null);
+  // Sales matching the typed prefix (empty: the newest); null while loading.
+  const [matches, setMatches] = useState<FoundReceipt[] | null>(null);
+  const search = useRef(0);
   const [chosen, setChosen] = useState<Map<string, number>>(new Map());
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   // Only the newest lookup counts: an older answer must not replace the current receipt.
   const lookup = useRef(0);
 
-  async function load(event: React.FormEvent) {
-    event.preventDefault();
+  // The list follows the input (debounced); only the newest answer counts.
+  const prefix = number.trim();
+  const validPrefix = RECEIPT_PREFIX.test(prefix);
+  useEffect(() => {
+    const request = ++search.current;
+    // Every change drops the old list: Enter must not open a match of an earlier input.
+    setMatches(validPrefix ? null : []);
+    if (!validPrefix) return;
+    const timer = window.setTimeout(() => {
+      findReceipts(prefix).then(
+        (list) => request === search.current && setMatches(list),
+        (e: unknown) => {
+          if (request !== search.current) return;
+          setMatches([]);
+          setError(errorText(e, tr));
+        },
+      );
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [prefix, validPrefix]);
+
+  async function open(receiptNumber: string) {
     const request = ++lookup.current;
     setError(null);
     setFound(null);
     setChosen(new Map());
+    setReason('');
     try {
-      const result = await fetchRefundable(number.trim());
+      const result = await fetchRefundable(receiptNumber);
       if (request === lookup.current) setFound(result);
     } catch (e) {
       if (request === lookup.current) setError(errorText(e, tr));
+    }
+  }
+
+  function load(event: React.FormEvent) {
+    event.preventDefault();
+    // A complete number opens at once; else the only match.
+    if (RECEIPT_NUMBER.test(prefix)) void open(prefix);
+    else if (validPrefix && matches?.length === 1 && matches[0]?.number.startsWith(prefix)) {
+      void open(matches[0].number);
     }
   }
 
@@ -380,7 +419,7 @@ function Return({
 
   return (
     <div className="space-y-4">
-      <form onSubmit={(e) => void load(e)} className="flex gap-2">
+      <form onSubmit={load} className="flex gap-2">
         <label htmlFor="return-number" className="sr-only">
           {t('Belegnummer')}
         </label>
@@ -404,6 +443,54 @@ function Return({
         </button>
       </form>
       {error && <p className="rounded-xl bg-bad/10 px-4 py-3 text-bad">{error}</p>}
+      {!found && !validPrefix && (
+        <p className="text-sm text-muted">
+          {t('Nur Ziffern und Bindestrich, z. B. 2026 oder 2026-0001')}
+        </p>
+      )}
+      {!found && validPrefix && matches === null && <p className="text-muted">{t('Lädt …')}</p>}
+      {!found && validPrefix && matches?.length === 0 && (
+        <p className="text-muted">{t('Keine Belege gefunden')}</p>
+      )}
+      {!found && validPrefix && matches && matches.length > 0 && (
+        <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
+          {matches.map((r) => (
+            <li key={r.number}>
+              <button
+                type="button"
+                onClick={() => void open(r.number)}
+                className="flex w-full items-center gap-3 p-3 text-left active:bg-sand"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono">{r.number}</span>
+                  <span className="block text-sm text-muted">
+                    {new Date(r.createdAt).toLocaleString(tag, {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}{' '}
+                    · {r.registerName} · {t(PAYMENT_LABELS.get(r.payment) ?? 'Bar')}
+                  </span>
+                </span>
+                <span className="tabular-nums">{chf(rappen(r.payableRappen))}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {found && (
+        <button
+          type="button"
+          onClick={() => {
+            lookup.current++;
+            setFound(null);
+            setChosen(new Map());
+            setReason('');
+          }}
+          className="text-sm underline"
+        >
+          {t('Anderen Beleg wählen')}
+        </button>
+      )}
       {found?.stornoed && <p className="text-bad">{t('Beleg ist bereits storniert')}</p>}
       {found && !found.stornoed && (
         <>

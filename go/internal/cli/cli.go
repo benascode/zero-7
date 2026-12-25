@@ -358,7 +358,8 @@ func newRoot(in *bufio.Reader, interactive bool, stdout, stderr io.Writer) *cobr
 	_ = loadCmd.MarkFlagRequired("shop-url")
 	_ = loadCmd.MarkFlagRequired("api-url")
 
-	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr),
+	root.AddCommand(deployCmd, gitopsCmd, renderCmd, capacityCmd, composeCmd, secretCmd, loadCmd, newStockCmd(o, stdout, stderr), newUserCmd(o, in, interactive, stdout, stderr),
+		newOpenShiftCmd(o, in, interactive, stdout, stderr), newSeedCmd(o, stdout, stderr),
 		newUpdateCmd(o, stdout, stderr))
 	return root
 }
@@ -489,9 +490,23 @@ func runDeploy(ctx context.Context, o *options, name string, stdout, stderr io.W
 	if t == deploy.Compose {
 		c := deploy.ComposeStack{Run: run, Docker: o.docker, Dir: filepath.Join(root, "docker-compose"),
 			EnvFile: o.envFile, Timeout: o.timeout, Pull: o.pull, Log: stdout, DryRun: o.dryRun}
+		var oldVolumes []string
+		if !o.dryRun {
+			if err := checkOwnStack(ctx, c, o.docker); err != nil {
+				return err
+			}
+			// The data of a stack of the old project name moves first, as in compose up.
+			if oldVolumes, err = migrateLegacyProject(ctx, c, o.docker, stdout); err != nil {
+				return err
+			}
+		}
 		if err := c.Deploy(ctx, rel); err != nil {
+			if len(oldVolumes) > 0 {
+				fmt.Fprintln(stdout, "the old volumes are kept:", strings.Join(oldVolumes, " "))
+			}
 			return err
 		}
+		removeVolumes(ctx, c.Run, o.docker, oldVolumes, stdout)
 		fmt.Fprintf(stdout, "done: compose @ %s\n", rel.Tag)
 		return nil
 	}

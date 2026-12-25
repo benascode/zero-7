@@ -198,5 +198,17 @@ export function migrations(schema: string): Migration[] {
       // The books are a product-neutral CSV export now (ADR-0012); the queue to bexio goes.
       up: [`DROP TABLE IF EXISTS "bexio_export"`],
     },
+    {
+      id: '0008-device-unpaired',
+      // Store management can release a device from its register (unpair or switch).
+      up: [
+        `ALTER TABLE "journal_entry" DROP CONSTRAINT "journal_entry_kind_check"`,
+        `ALTER TABLE "journal_entry" ADD CONSTRAINT "journal_entry_kind_check"
+          CHECK ("kind" IN ('session-opened', 'receipt', 'session-closed', 'device-paired',
+            'device-unpaired'))`,
+        // The receipt search of the till lists the newest receipts first.
+        `CREATE INDEX "receipt_created" ON "receipt" ("created_at" DESC, "number" DESC)`,
+      ],
+    },
   ];
 }

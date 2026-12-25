@@ -199,6 +199,7 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
       '0005-card-payments',
       '0006-bexio-export',
       '0007-drop-bexio-export',
+      '0008-device-unpaired',
     ]);
     const [queue] = (await db.transaction((tx) =>
       tx.query(`SELECT to_regclass('bexio_export') AS "table"`),
@@ -299,7 +300,23 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
     });
 
     expect(await pos.currentSession(central)).toMatchObject({ id: sessionId });
+    // Before counting: what the drawer should hold; the central register needs a count.
+    expect(await pos.sessionCash(sessionId, central)).toEqual({
+      openingFloatRappen: 20000,
+      cashRappen: 6985,
+      expectedCashRappen: 26985,
+    });
+    await expect(pos.closeSession(sessionId, undefined, 'user-2', central)).rejects.toThrow(
+      'count the cash',
+    );
+    // The return search finds the sales of every register by number prefix, newest first.
+    const found = await pos.findReceipts(receipt.number.slice(0, 4), 20);
+    expect(found[0]).toMatchObject({ kind: 'sale', registerName: 'Zentrale Kasse' });
+    expect(found.map((r) => r.number)).toContain(receipt.number);
+    expect(await pos.findReceipts(receipt.number, 20)).toHaveLength(1);
+    expect(await pos.findReceipts('1999', 20)).toEqual([]);
     const report = await pos.closeSession(sessionId, 27000, 'user-2', central);
+    await expect(pos.sessionCash(sessionId, central)).rejects.toThrow('session is closed');
     expect(await pos.currentSession(central)).toBeNull();
     expect(report).toMatchObject({
       receipts: 2,
@@ -448,6 +465,20 @@ describe.skipIf(!url)('pos service (PostgreSQL)', () => {
     );
     expect(await pos.deviceRegister(token)).toBeNull();
     expect((await pos.deviceRegister(second.token))?.id).toBe(mobile);
+    // Store management releases the device; not while the register is open.
+    const open =
+      (await pos.currentSession(mobile))?.id ??
+      (await pos.openSession(mobile, 0, 'user-2', mobile)).id;
+    await expect(pos.unpairDevice(mobile, second.token, 'manager')).rejects.toThrow(
+      'close the register first',
+    );
+    await pos.closeSession(open, undefined, 'user-2', mobile);
+    // Only the device paired now: an old token releases nothing.
+    await expect(pos.unpairDevice(mobile, token, 'manager')).rejects.toThrow('not paired');
+    await pos.unpairDevice(mobile, second.token, 'manager');
+    expect(await pos.deviceRegister(second.token)).toBeNull();
+    expect((await pos.registers()).find((r) => r.id === mobile)).toMatchObject({ paired: false });
+    await pos.pairDevice((await pos.createPairing(mobile, 'manager')).code, 'user-2');
     expect((await pos.verifyJournal()).brokenAt).toBeNull();
   });
 

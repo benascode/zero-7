@@ -23,10 +23,16 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = r.Stderr
+	if c.Quiet {
+		cmd.Stderr = &errOut
+	}
 	if err := cmd.Run(); err != nil {
+		if c.Quiet && r.Stderr != nil {
+			_, _ = r.Stderr.Write(errOut.Bytes())
+		}
 		return out.Bytes(), fmt.Errorf("%s: %w", c.Name, err)
 	}
 	return out.Bytes(), nil

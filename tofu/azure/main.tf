@@ -54,25 +54,37 @@ resource "random_string" "suffix" {
   special = false
 }
 
+# A new resource group, or an existing one (var.resource_group_name) when the deploy
+# principal may not create resource groups; destroy keeps an existing group.
 resource "azurerm_resource_group" "main" {
+  count    = var.resource_group_name == null ? 1 : 0
   name     = "rg-${local.name}"
   location = var.location
   tags     = local.tags
+}
+
+data "azurerm_resource_group" "existing" {
+  count = var.resource_group_name == null ? 0 : 1
+  name  = var.resource_group_name
+}
+
+locals {
+  resource_group_name = var.resource_group_name == null ? azurerm_resource_group.main[0].name : data.azurerm_resource_group.existing[0].name
 }
 
 # ------------------------------------------------------------------ Network
 
 resource "azurerm_virtual_network" "main" {
   name                = "vnet-${local.name}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  resource_group_name = local.resource_group_name
   address_space       = ["10.40.0.0/16"]
   tags                = local.tags
 }
 
 resource "azurerm_subnet" "aks" {
   name                 = "snet-aks"
-  resource_group_name  = azurerm_resource_group.main.name
+  resource_group_name  = local.resource_group_name
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = ["10.40.0.0/20"]
   # External Secrets reads the Key Vault from the cluster through this endpoint.
@@ -83,7 +95,7 @@ resource "azurerm_subnet" "aks" {
 
 resource "azurerm_subnet" "postgres" {
   name                 = "snet-postgres"
-  resource_group_name  = azurerm_resource_group.main.name
+  resource_group_name  = local.resource_group_name
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = ["10.40.16.0/24"]
   service_endpoint {
@@ -100,7 +112,7 @@ resource "azurerm_subnet" "postgres" {
 
 resource "azurerm_private_dns_zone" "postgres" {
   name                = "${local.name}.private.postgres.database.azure.com"
-  resource_group_name = azurerm_resource_group.main.name
+  resource_group_name = local.resource_group_name
   tags                = local.tags
 }
 
@@ -114,8 +126,8 @@ resource "azurerm_private_dns_zone_virtual_network_link" "postgres" {
 
 resource "azurerm_kubernetes_cluster" "main" {
   name                      = "aks-${local.name}"
-  location                  = azurerm_resource_group.main.location
-  resource_group_name       = azurerm_resource_group.main.name
+  location                  = var.location
+  resource_group_name       = local.resource_group_name
   dns_prefix                = local.name
   sku_tier                  = var.environment == "prod" ? "Standard" : "Free"
   automatic_upgrade_channel = "patch"
@@ -186,8 +198,8 @@ resource "random_password" "db" {
 
 resource "azurerm_postgresql_flexible_server" "main" {
   name                          = "psql-${local.name}-${random_string.suffix.result}"
-  resource_group_name           = azurerm_resource_group.main.name
-  location                      = azurerm_resource_group.main.location
+  resource_group_name           = local.resource_group_name
+  location                      = var.location
   version                       = var.postgres_major
   sku_name                      = var.environment == "prod" ? "B_Standard_B2s" : "B_Standard_B1ms"
   storage_mb                    = 32768
@@ -208,10 +220,9 @@ resource "azurerm_postgresql_flexible_server" "main" {
 
 resource "azurerm_postgresql_flexible_server_configuration" "settings" {
   for_each = {
-    require_secure_transport     = "on"
-    log_connections              = "on"
-    log_checkpoints              = "on"
-    "connection_throttle.enable" = "on"
+    require_secure_transport = "on"
+    log_connections          = "on"
+    log_checkpoints          = "on"
   }
   name      = each.key
   server_id = azurerm_postgresql_flexible_server.main.id
@@ -222,8 +233,8 @@ resource "azurerm_postgresql_flexible_server_configuration" "settings" {
 
 resource "azurerm_key_vault" "main" {
   name                       = "kv-${local.name}-${random_string.suffix.result}"
-  location                   = azurerm_resource_group.main.location
-  resource_group_name        = azurerm_resource_group.main.name
+  location                   = var.location
+  resource_group_name        = local.resource_group_name
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "standard"
   rbac_authorization_enabled = true
@@ -239,6 +250,9 @@ resource "azurerm_key_vault" "main" {
     ip_rules                   = [for c in var.api_allowed_cidrs : trimsuffix(c, "/32")]
     virtual_network_subnet_ids = [azurerm_subnet.aks.id]
   }
+  # The network rule fails while Azure still updates a subnet of the network
+  # (SubnetsNotProvisioned): create the vault after both subnets and the DNS link.
+  depends_on = [azurerm_subnet.postgres, azurerm_private_dns_zone_virtual_network_link.postgres]
 }
 
 resource "azurerm_role_assignment" "deployer_secrets" {
@@ -280,8 +294,8 @@ resource "azurerm_key_vault_key" "disks" {
 
 resource "azurerm_disk_encryption_set" "main" {
   name                      = "des-${local.name}"
-  location                  = azurerm_resource_group.main.location
-  resource_group_name       = azurerm_resource_group.main.name
+  location                  = var.location
+  resource_group_name       = local.resource_group_name
   key_vault_key_id          = azurerm_key_vault_key.disks.versionless_id
   auto_key_rotation_enabled = true
   tags                      = local.tags
@@ -294,6 +308,23 @@ resource "azurerm_role_assignment" "des_key" {
   scope                = azurerm_key_vault.main.id
   role_definition_name = "Key Vault Crypto Service Encryption User"
   principal_id         = azurerm_disk_encryption_set.main.identity[0].principal_id
+}
+
+# The cluster attaches encrypted volumes only when it may read the disk encryption set
+# (else every attach fails with diskEncryptionSets/read).
+resource "azurerm_role_assignment" "aks_des_reader" {
+  count                = var.node_disk_encryption ? 1 : 0
+  scope                = azurerm_disk_encryption_set.main.id
+  role_definition_name = "Reader"
+  principal_id         = azurerm_kubernetes_cluster.main.identity[0].principal_id
+}
+
+# Local accounts are off (Azure RBAC): the deploy principal gets the cluster through this
+# role; kubectl signs in with kubelogin.
+resource "azurerm_role_assignment" "deployer_aks" {
+  scope                = azurerm_kubernetes_cluster.main.id
+  role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
+  principal_id         = data.azurerm_client_config.current.object_id
 }
 
 resource "random_password" "cookie" {
@@ -368,8 +399,8 @@ resource "azurerm_key_vault_secret" "app" {
 
 resource "azurerm_user_assigned_identity" "eso" {
   name                = "id-${local.name}-eso"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  resource_group_name = local.resource_group_name
   tags                = local.tags
 }
 

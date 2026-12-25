@@ -28,6 +28,8 @@ kubernetes/overlays/*/notification.env
 kubernetes/overlays/*/pos.env
 kubernetes/overlays/*/smtp.env
 kubernetes/overlays/*/db-admin.env
+# Working folder of zero7ctl openshift setup (manifests and secrets)
+zero7-openshift/
 
 # OpenTofu / Terraform (.terraform.lock.hcl stays committed)
 .terraform/
