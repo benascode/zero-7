@@ -479,7 +479,9 @@ jobs:
         run: |
           umask 077
           grep '^SUPERADMIN_PASSWORD=' "$RUNNER_TEMP/compose.env" | sed 's/^SUPERADMIN_PASSWORD=/ADMIN_PW=/' > "$RUNNER_TEMP/e2e.env"
+          # Chromium resolves *.localhost itself, the API requests of the tests (Node) need the entries.
           docker run --rm --ipc=host --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
+            --add-host www.localhost:127.0.0.1 --add-host api.localhost:127.0.0.1 --add-host kasse.localhost:127.0.0.1 \
             --env-file "$RUNNER_TEMP/e2e.env" -v "$PWD:/w" -w /w/apps/e2e "$PLAYWRIGHT_IMAGE" \
             ./node_modules/.bin/playwright test
       - name: ZAP baseline
