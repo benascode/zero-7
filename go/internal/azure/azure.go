@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -140,6 +141,9 @@ type Params struct {
 	DBAdminPassword                 string
 	Secrets                         map[string]string
 	DiskKeyExpiration               time.Time
+	// SecretExpiration is when the app secrets are due for rotation (Key Vault still serves
+	// an expired secret: a date to act on, no outage).
+	SecretExpiration time.Time
 }
 
 func (p Params) deployment() (*armdeployments.DeploymentProperties, error) {
@@ -164,6 +168,7 @@ func (p Params) deployment() (*armdeployments.DeploymentProperties, error) {
 			"setupId": param(p.SetupID), "deployerObjectId": param(p.Deployer.ObjectID), "deployerType": param(kind),
 			"apiAllowedCidrs": param(p.AllowedCIDRs), "diskKeyExpiration": param(p.DiskKeyExpiration.Unix()),
 			"dbAdminPassword": param(p.DBAdminPassword), "secrets": param(secrets),
+			"secretExpiration": param(p.SecretExpiration.Unix()),
 		},
 	}, nil
 }
@@ -515,4 +520,73 @@ func shortID(id string) string {
 func errorText(e *armdeployments.ErrorResponse) string {
 	b, _ := json.Marshal(e)
 	return string(b)
+}
+
+// Resource Manager API versions of the resources RotateSecrets changes (as in zero7.json).
+const (
+	vaultSecretAPI = "2024-11-01"
+	postgresAPI    = "2025-08-01"
+)
+
+// RotateSecrets writes new values of the app secrets, due at expires, into the Key Vault of a
+// setup and gives its database server the new administrator password. Both go through Azure
+// Resource Manager, like setup: no data-plane role and no network rule of the vault is needed,
+// and nothing else of the infrastructure changes. Repeating it with the same values is harmless.
+func RotateSecrets(ctx context.Context, cred azcore.TokenCredential, sub, rg, name, suffix string,
+	secrets map[string]string, dbAdminPassword string, expires time.Time, log io.Writer) error {
+	rc, err := armresources.NewClient(sub, cred, nil)
+	if err != nil {
+		return err
+	}
+	base := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers", sub, rg)
+	vault := fmt.Sprintf("%s/Microsoft.KeyVault/vaults/kv-%s-%s", base, name, suffix)
+	for _, key := range slices.Sorted(maps.Keys(secrets)) {
+		p, err := rc.BeginCreateOrUpdateByID(ctx, vault+"/secrets/"+key, vaultSecretAPI, armresources.GenericResource{
+			Properties: map[string]any{"value": secrets[key], "contentType": "text/plain",
+				"attributes": map[string]any{"enabled": true, "exp": expires.Unix()}}}, nil)
+		if err != nil {
+			return fmt.Errorf("key vault secret %s: %w", key, err)
+		}
+		if _, err := p.PollUntilDone(ctx, nil); err != nil {
+			return fmt.Errorf("key vault secret %s: %w", key, err)
+		}
+	}
+	fmt.Fprintf(log, "-> %d secrets in the Key Vault (due %s)\n", len(secrets), expires.Format(time.DateOnly))
+	server := fmt.Sprintf("%s/Microsoft.DBforPostgreSQL/flexibleServers/psql-%s-%s", base, name, suffix)
+	p, err := rc.BeginUpdateByID(ctx, server, postgresAPI, armresources.GenericResource{
+		Properties: map[string]any{"administratorLoginPassword": dbAdminPassword}}, nil)
+	if err != nil {
+		return fmt.Errorf("database administrator password: %w", err)
+	}
+	if _, err := p.PollUntilDone(ctx, nil); err != nil {
+		return fmt.Errorf("database administrator password: %w", err)
+	}
+	fmt.Fprintln(log, "-> new administrator password of the database server")
+	return nil
+}
+
+// SetAllowedAddresses replaces the networks allowed to reach the API server of a cluster.
+func SetAllowedAddresses(ctx context.Context, cred azcore.TokenCredential, sub, rg, cluster string, cidrs []string) error {
+	mc, err := armcontainerservice.NewManagedClustersClient(sub, cred, nil)
+	if err != nil {
+		return err
+	}
+	got, err := mc.Get(ctx, rg, cluster, nil)
+	if err != nil {
+		return err
+	}
+	c := got.ManagedCluster
+	if c.Properties == nil {
+		return fmt.Errorf("cluster %s has no properties", cluster)
+	}
+	if c.Properties.APIServerAccessProfile == nil {
+		c.Properties.APIServerAccessProfile = &armcontainerservice.ManagedClusterAPIServerAccessProfile{}
+	}
+	c.Properties.APIServerAccessProfile.AuthorizedIPRanges = to.SliceOfPtrs(cidrs...)
+	p, err := mc.BeginCreateOrUpdate(ctx, rg, cluster, c, nil)
+	if err != nil {
+		return err
+	}
+	_, err = p.PollUntilDone(ctx, nil)
+	return err
 }

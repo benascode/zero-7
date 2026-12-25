@@ -181,7 +181,7 @@ func newAzureCmd(o *options, in *bufio.Reader, interactive bool, stdout, stderr 
 		},
 	}
 	tokenCmd.Flags().StringVar(&ao.tenant, "tenant", "", "tenant of the browser sign-in")
-	cmd.AddCommand(setupCmd, teardownCmd, passwordCmd, tokenCmd)
+	cmd.AddCommand(setupCmd, newAzureRotateCmd(in, interactive, stdout), teardownCmd, passwordCmd, tokenCmd)
 	return cmd
 }
 
@@ -190,6 +190,13 @@ func copySetupPassword(ctx context.Context, dirFlag, overlay, target string, std
 	dir, err := filepath.Abs(dirFlag)
 	if err != nil {
 		return err
+	}
+	if pw, ok := rotationSuperadminPassword(filepath.Join(dir, overlay)); ok {
+		if err := copyToClipboard(ctx, []byte(pw)); err != nil {
+			return fmt.Errorf("no clipboard (%w): the password is SUPERADMIN_PASSWORD in %s", err, previousSecrets)
+		}
+		fmt.Fprintln(stdout, "password of superadmin (still the old one, the rotation is unfinished) copied to the clipboard")
+		return nil
 	}
 	path := filepath.Join(dir, overlay, "secrets.env")
 	env, err := deploy.ReadEnv(path)
@@ -234,43 +241,40 @@ func alnum(n int) (string, error) {
 	return string(b), nil
 }
 
+// newSecretsFile is a secrets.env with new random values.
+func newSecretsFile() ([]byte, error) {
+	var b strings.Builder
+	for _, key := range sortedValues(azureSecretNames) {
+		v, err := alnum(48)
+		if err != nil {
+			return nil, err
+		}
+		if key == "DB_ADMIN_PASSWORD" {
+			// Azure wants three of upper case, lower case, digits and symbols.
+			v = "Z7a-" + v[:40]
+		}
+		fmt.Fprintf(&b, "%s=%s\n", key, v)
+	}
+	return []byte(b.String()), nil
+}
+
 // azureSecrets writes secrets.env once and returns the values by Key Vault name.
 func azureSecrets(overlay, suffix string) (map[string]string, error) {
 	path := filepath.Join(overlay, "secrets.env")
-	env, err := deploy.ReadEnv(path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		b, err := newSecretsFile()
+		if err != nil {
 			return nil, err
 		}
-		var b strings.Builder
-		for _, key := range sortedValues(azureSecretNames) {
-			v, err := alnum(48)
-			if err != nil {
-				return nil, err
-			}
-			if key == "DB_ADMIN_PASSWORD" {
-				// Azure wants three of upper case, lower case, digits and symbols.
-				v = "Z7a-" + v[:40]
-			}
-			fmt.Fprintf(&b, "%s=%s\n", key, v)
-		}
-		if err := deploy.WriteEnv(path, []byte(b.String())); err != nil {
+		if err := deploy.WriteEnv(path, b); err != nil {
 			return nil, err
 		}
-		if env, err = deploy.ReadEnv(path); err != nil {
-			return nil, err
-		}
+	} else if err != nil {
+		return nil, err
 	} else if err := deploy.CheckEnvFile(path); err != nil {
 		return nil, err
 	}
-	secrets := map[string]string{"zero7-s3-access-key-id": "zero7-" + suffix}
-	for name, key := range azureSecretNames {
-		if env[key] == "" {
-			return nil, fmt.Errorf("%s lacks %s", path, key)
-		}
-		secrets[name] = env[key]
-	}
-	return secrets, nil
+	return secretsByName(path, suffix)
 }
 
 func sortedValues(m map[string]string) []string {
@@ -295,6 +299,16 @@ func runAzureSetup(ctx context.Context, o *options, ao *azureOptions, in *bufio.
 	}
 	overlay := filepath.Join(dir, azureOverlay)
 	saved, _ := deploy.ReadEnv(filepath.Join(overlay, "setup.env"))
+	if saved != nil {
+		unlock, err := deploy.LockDir(dir)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := noPendingRotation(overlay); err != nil {
+			return err
+		}
+	}
 	if saved["SUFFIX"] != "" {
 		// Its secrets protect the data: new ones would lock the services out of the database.
 		if _, err := os.Stat(filepath.Join(overlay, "secrets.env")); err != nil {
@@ -401,7 +415,7 @@ func runAzureSetup(ctx context.Context, o *options, ao *azureOptions, in *bufio.
 	if err := writeWorkingCopy(dir); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# secrets of zero7ctl azure setup\n*.env\n"), 0o600); err != nil {
+	if err := ensureGitignore(dir); err != nil {
 		return err
 	}
 	suffix, setupID := saved["SUFFIX"], saved["SETUP_ID"]
@@ -420,11 +434,15 @@ func runAzureSetup(ctx context.Context, o *options, ao *azureOptions, in *bufio.
 	if err != nil {
 		return err
 	}
+	expires := secretsDue(saved, time.Now())
+	if time.Until(expires) < 30*24*time.Hour {
+		fmt.Fprintf(stdout, "-> the secrets are due for rotation on %s: zero7ctl azure rotate\n", expires.Format(time.DateOnly))
+	}
 	var setup strings.Builder
 	for _, kv := range [][2]string{{"SUBSCRIPTION", ao.subscription}, {"RESOURCE_GROUP", ao.group}, {"LOCATION", ao.location},
 		{"TENANT", ao.tenant}, {"STORE_LEGAL_NAME", strings.TrimSpace(ao.name)}, {"STORE_EMAIL", ao.email},
 		{"DOMAIN", oo.domain}, {"ALLOWED_ADDRESS", ao.cidr}, {"SUFFIX", suffix}, {"SETUP_ID", setupID},
-		{"SAMPLE", strconv.FormatBool(ao.sample)}} {
+		{"SAMPLE", strconv.FormatBool(ao.sample)}, {"SECRETS_DUE", strconv.FormatInt(expires.Unix(), 10)}} {
 		line, err := deploy.EnvLine(kv[0], kv[1])
 		if err != nil {
 			return err
@@ -432,14 +450,14 @@ func runAzureSetup(ctx context.Context, o *options, ao *azureOptions, in *bufio.
 		setup.WriteString(line)
 	}
 	// Also the marker of the working folder: teardown deletes only a folder with it.
-	if err := os.WriteFile(filepath.Join(overlay, "setup.env"), []byte(setup.String()), 0o600); err != nil {
+	if err := writePrivateFile(filepath.Join(overlay, "setup.env"), []byte(setup.String())); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, "-> answers and secrets in", dir)
 
-	params := azure.Params{Name: "z7-demo", Suffix: suffix, Location: ao.location, SetupID: setupID, Deployer: me,
+	params := azure.Params{Name: azureName, Suffix: suffix, Location: ao.location, SetupID: setupID, Deployer: me,
 		AllowedCIDRs: []string{ao.cidr}, DBAdminPassword: secrets["zero7-db-admin-password"], Secrets: secrets,
-		DiskKeyExpiration: time.Date(time.Now().Year()+3, 12, 31, 0, 0, 0, 0, time.UTC)}
+		DiskKeyExpiration: time.Date(time.Now().Year()+3, 12, 31, 0, 0, 0, 0, time.UTC), SecretExpiration: expires}
 	others, err := azure.OtherSetups(ctx, cred, ao.subscription, ao.group, setupID)
 	if err != nil {
 		return err

@@ -21,6 +21,17 @@ All stacks store the secrets under **the same names** (`zero7-db-password`, `zer
 `zero7-inventory-db-password`, …). Switching clouds therefore only changes the
 `ClusterSecretStore` in the overlay.
 
+**Secret rotation (Azure):** the Key Vault secrets carry the due date `var.secret_expiration`.
+`zero7ctl azure rotate` renews a setup of `zero7ctl`. With tofu, outside opening hours, in this order:
+
+1. `tofu apply` with `-replace=random_password.<name>` for every password and a new `secret_expiration`.
+2. Let External Secrets read the vault now: give every ExternalSecret in `zero7` a new annotation
+   `force-sync=<timestamp>` and wait until their Secrets hold the new values (they refresh hourly).
+3. `zero7ctl deploy azure --tag <release>`: the job `zero7-db-setup` sets the database logins.
+4. Restart NATS and SeaweedFS, wait until they are ready, then restart the deployments.
+5. Change the `superadmin` password in the dashboard (Vendure reads `SUPERADMIN_PASSWORD` only at
+   the first start).
+
 The managed databases run PostgreSQL `var.postgres_major` (default 18, the newest version the
 three clouds offer in the Swiss regions); local development and CloudNativePG run 19.
 
@@ -34,6 +45,9 @@ tofu plan -out zero7.plan -var environment=staging -var 'api_allowed_cidrs=["203
 tofu apply zero7.plan                       # exactly the reviewed plan
 tofu output                                 # copy the values into kubernetes/overlays/<cloud>
 ```
+
+Azure also needs `-var secret_expiration=<date>` (RFC 3339, at most a year ahead): the due date of the
+Key Vault secrets.
 
 Azure into an existing resource group: `-var resource_group_name=<rg>` (the stack then does not manage the group).
 Only for new stacks: a stack that created its group would plan to delete it; read the plan.

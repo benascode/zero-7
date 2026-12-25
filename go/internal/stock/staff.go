@@ -152,3 +152,12 @@ func RemoveStaff(ctx context.Context, c *Client, email string) error {
 	}
 	return nil
 }
+
+// SetOwnPassword gives the signed-in staff user a new password (superadmin at a rotation).
+func SetOwnPassword(ctx context.Context, c *Client, password string) error {
+	if utf8.RuneCountInString(password) < minPassword {
+		return errors.New("the password needs at least 12 characters")
+	}
+	return c.GQL(ctx, `mutation($i:UpdateActiveAdministratorInput!){updateActiveAdministrator(input:$i){id}}`,
+		map[string]any{"i": map[string]any{"password": password}}, nil)
+}

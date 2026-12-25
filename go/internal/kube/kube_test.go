@@ -13,6 +13,10 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -112,5 +116,72 @@ func TestWriteConfig(t *testing.T) {
 	ctx := cfg.Contexts[cfg.CurrentContext]
 	if cfg.Clusters[ctx.Cluster].Server != "https://api.example.ch:6443" || cfg.AuthInfos[ctx.AuthInfo].Token != "sha256~x" {
 		t.Errorf("config = %+v", cfg)
+	}
+}
+
+func TestRestartWorkloads(t *testing.T) {
+	label := map[string]string{"app.kubernetes.io/part-of": "zero7"}
+	c := &Client{typed: fake.NewClientset(
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "zero7", Labels: label}},
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "zero7", Labels: label}},
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "zero7"}},
+	)}
+	ctx := context.Background()
+	sel := "app.kubernetes.io/part-of=zero7"
+	if err := c.RestartStatefulSets(ctx, "zero7", sel, "42"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := c.typed.AppsV1().Deployments("zero7").Get(ctx, "api", metav1.GetOptions{})
+	s, _ := c.typed.AppsV1().StatefulSets("zero7").Get(ctx, "nats", metav1.GetOptions{})
+	if s.Spec.Template.Annotations[RestartedAt] != "42" || d.Spec.Template.Annotations[RestartedAt] != "" {
+		t.Error("statefulsets only")
+	}
+	if err := c.RestartDeployments(ctx, "zero7", sel, "42"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ = c.typed.AppsV1().Deployments("zero7").Get(ctx, "api", metav1.GetOptions{})
+	o, _ := c.typed.AppsV1().Deployments("zero7").Get(ctx, "other", metav1.GetOptions{})
+	if d.Spec.Template.Annotations[RestartedAt] != "42" || o.Spec.Template.Annotations[RestartedAt] != "" {
+		t.Error("deployments of zero-7 only")
+	}
+}
+
+func TestSyncExternalSecretsWaitsForTheValues(t *testing.T) {
+	es := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+		"metadata": map[string]any{"name": "zero7-pos-secrets", "namespace": "zero7",
+			"labels": map[string]any{"app.kubernetes.io/part-of": "zero7"}},
+		"spec": map[string]any{"target": map[string]any{"name": "zero7-pos-secrets"},
+			"data": []any{map[string]any{"secretKey": "DB_PASSWORD", "remoteRef": map[string]any{"key": "zero7-pos-db-password"}}}},
+	}}
+	scheme := k8sruntime.NewScheme()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
+		map[schema.GroupVersionResource]string{externalSecrets: "ExternalSecretList"}, es)
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "zero7-pos-secrets", Namespace: "zero7"},
+		Data: map[string][]byte{"DB_PASSWORD": []byte("old")}}
+	typed := fake.NewClientset(secret)
+	c := &Client{typed: typed, dynamic: dyn}
+	ctx := context.Background()
+	sel := "app.kubernetes.io/part-of=zero7"
+	want := map[string]string{"zero7-pos-db-password": "new"}
+	if err := c.SyncExternalSecrets(ctx, "zero7", sel, "1", want, 50*time.Millisecond); err == nil {
+		t.Error("an old value counts as synced")
+	}
+	got, _ := dyn.Resource(externalSecrets).Namespace("zero7").Get(ctx, "zero7-pos-secrets", metav1.GetOptions{})
+	if got.GetAnnotations()["force-sync"] != "1" {
+		t.Error("no force-sync")
+	}
+	secret.Data["DB_PASSWORD"] = []byte("new")
+	if _, err := typed.CoreV1().Secrets("zero7").Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SyncExternalSecrets(ctx, "zero7", sel, "1", want, time.Second); err != nil {
+		t.Error(err)
+	}
+	if err := c.SyncExternalSecrets(ctx, "zero7", sel, "1", map[string]string{"zero7-other": "x"}, time.Second); err == nil {
+		t.Error("a remote key nobody reads")
+	}
+	if err := c.SyncExternalSecrets(ctx, "zero7", "a=b", "1", want, time.Second); err == nil {
+		t.Error("no ExternalSecret at all")
 	}
 }

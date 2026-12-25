@@ -463,3 +463,43 @@ func hasObject(manifests []byte, kind, name string) (bool, error) {
 func HasDatabaseStatefulSet(manifests []byte) (bool, error) {
 	return hasObject(manifests, "StatefulSet", DBStatefulSet)
 }
+
+// Select keeps the documents of a multi-document YAML stream for which keep is true.
+func Select(manifests []byte, keep func(kind, name string) bool) ([]byte, error) {
+	var out []byte
+	dec := yaml.NewDecoder(bytes.NewReader(manifests))
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse manifests: %w", err)
+		}
+		if len(doc.Content) == 0 {
+			continue
+		}
+		var meta struct {
+			Kind     string `yaml:"kind"`
+			Metadata struct {
+				Name string `yaml:"name"`
+			} `yaml:"metadata"`
+		}
+		if err := doc.Decode(&meta); err != nil {
+			return nil, fmt.Errorf("parse manifest: %w", err)
+		}
+		if !keep(meta.Kind, meta.Metadata.Name) {
+			continue
+		}
+		b, err := yaml.Marshal(&doc)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(out, "---\n"...), b...)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no manifest selected")
+	}
+	return out, nil
+}

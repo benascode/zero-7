@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -229,4 +230,15 @@ func TestOpenShiftLoginKeepsTheTokenInItsOwnFile(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("logout kept the login")
 	}
+}
+
+func (f *fakeOpenShift) SyncExternalSecrets(context.Context, string, string, string, map[string]string, time.Duration) error {
+	return nil
+}
+func (f *fakeOpenShift) RestartStatefulSets(context.Context, string, string, string) error {
+	return nil
+}
+func (f *fakeOpenShift) RestartDeployments(context.Context, string, string, string) error { return nil }
+func (f *fakeOpenShift) WaitStatefulSets(context.Context, string, string, time.Duration) error {
+	return nil
 }

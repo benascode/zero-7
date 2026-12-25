@@ -199,3 +199,18 @@ func TestKubernetesApplyCreatesDatabaseCertificate(t *testing.T) {
 		t.Errorf("HasDatabaseStatefulSet with database = %v, %v", ok, err)
 	}
 }
+
+func TestSelect(t *testing.T) {
+	in := []byte("kind: Job\nmetadata: {name: zero7-db-setup}\n---\nkind: Job\nmetadata: {name: zero7-api-migrate}\n---\n" +
+		"kind: ConfigMap\nmetadata: {name: zero7-db-setup}\n")
+	out, err := Select(in, func(_, name string) bool { return name == "zero7-db-setup" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), "---\n") != 2 || strings.Contains(string(out), "migrate") {
+		t.Errorf("selected:\n%s", out)
+	}
+	if _, err := Select(in, func(string, string) bool { return false }); err == nil {
+		t.Error("nothing selected is an error")
+	}
+}

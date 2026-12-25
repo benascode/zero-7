@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -24,6 +25,10 @@ type cluster interface {
 	DeleteNamespace(ctx context.Context, name string) error
 	NamespaceGone(ctx context.Context, name string) (bool, error)
 	Exec(ctx context.Context, ns, deployment string, command []string) ([]byte, error)
+	SyncExternalSecrets(ctx context.Context, ns, selector, id string, want map[string]string, timeout time.Duration) error
+	RestartStatefulSets(ctx context.Context, ns, selector, id string) error
+	RestartDeployments(ctx context.Context, ns, selector, id string) error
+	WaitStatefulSets(ctx context.Context, ns, selector string, timeout time.Duration) error
 }
 
 // connect opens the cluster of a target; replaced in tests.

@@ -2,6 +2,7 @@ package azure
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -101,6 +102,55 @@ func TestTemplateReferencesDefinedVariables(t *testing.T) {
 		}
 		if m[1] == "role" && roles[m[2]] == "" {
 			t.Errorf("role %s is not defined", m[2])
+		}
+	}
+}
+
+// The bindings that ci/trivyignore.yml accepts because Trivy does not evaluate ARM expressions:
+// removing one of them must fail here.
+func TestTemplateKeepsTheSecurityBindings(t *testing.T) {
+	var tmpl struct {
+		Resources []struct {
+			Type       string         `json:"type"`
+			APIVersion string         `json:"apiVersion"`
+			Properties map[string]any `json:"properties"`
+		} `json:"resources"`
+	}
+	if err := json.Unmarshal(template, &tmpl); err != nil {
+		t.Fatal(err)
+	}
+	get := func(m map[string]any, path ...string) any {
+		var v any = m
+		for _, p := range path {
+			mm, ok := v.(map[string]any)
+			if !ok {
+				return nil
+			}
+			v = mm[p]
+		}
+		return v
+	}
+	seen := map[string]bool{}
+	for _, r := range tmpl.Resources {
+		p := r.Properties
+		switch r.Type {
+		case "Microsoft.KeyVault/vaults/keys":
+			seen[r.Type] = get(p, "attributes", "exp") == "[parameters('diskKeyExpiration')]"
+		case "Microsoft.KeyVault/vaults/secrets":
+			seen[r.Type] = get(p, "attributes", "exp") == "[parameters('secretExpiration')]" &&
+				get(p, "contentType") == "text/plain" && r.APIVersion == vaultSecretAPI
+		case "Microsoft.ContainerService/managedClusters":
+			seen[r.Type] = get(p, "apiServerAccessProfile", "authorizedIPRanges") == "[parameters('apiAllowedCidrs')]" &&
+				strings.Contains(fmt.Sprint(get(p, "diskEncryptionSetID")), "Microsoft.Compute/diskEncryptionSets") &&
+				get(p, "enableRBAC") == true && get(p, "aadProfile", "enableAzureRBAC") == true
+		case "Microsoft.DBforPostgreSQL/flexibleServers":
+			seen[r.Type] = r.APIVersion == postgresAPI
+		}
+	}
+	for _, typ := range []string{"Microsoft.KeyVault/vaults/keys", "Microsoft.KeyVault/vaults/secrets",
+		"Microsoft.ContainerService/managedClusters", "Microsoft.DBforPostgreSQL/flexibleServers"} {
+		if !seen[typ] {
+			t.Errorf("%s lost a binding (or its API version differs from RotateSecrets)", typ)
 		}
 	}
 }

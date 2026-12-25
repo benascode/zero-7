@@ -390,7 +390,15 @@ deploys an ARM template through the Azure SDK, and Azure keeps the state (no sta
    and the sample stock (`--sample=false` without it) and prints the URLs. Check that `www.` and `kasse.` resolve too.
 4. **Sign in:** `zero7ctl azure password` copies the `superadmin` password to the clipboard. Mail stays off and the
    shop uses the demo payment.
-5. **Remove:** `zero7ctl azure teardown` deletes everything setup created (tag `zero7-setup`; the resource group
+5. **Rotate secrets (yearly):** the Key Vault secrets are due one year after setup (an expired secret is still
+   served, so nothing stops; setup warns 30 days ahead). `zero7ctl azure rotate` writes new database, NATS, S3,
+   cookie and `superadmin` passwords into the Key Vault and the database server, lets External Secrets read them at
+   once, sets the database logins, restarts NATS and SeaweedFS, then the services, and gives `superadmin` its new
+   password. Nothing else of the infrastructure or the data changes. The shop and the till stop for a few minutes
+   and signed-in staff sign in again: rotate outside opening hours. After a failure it goes on where it stopped
+   (`setup` waits until then; `azure password` gives the password that works). Your address changed since setup:
+   `--allowed-address <cidr>`.
+6. **Remove:** `zero7ctl azure teardown` deletes everything setup created (tag `zero7-setup`; the resource group
    stays) and the working folder; type `delete` to confirm. Remove the DNS records and the temporary role yourself:
    `az role assignment delete --assignee <principal-id> --role Owner --scope /subscriptions/<sub>/resourceGroups/<rg>`.
    The Key Vault stays soft-deleted for 90 days (purge protection); a new setup gets a new name.

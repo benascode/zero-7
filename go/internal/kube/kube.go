@@ -6,6 +6,7 @@ package kube
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
@@ -434,6 +436,129 @@ func (c *Client) WaitStatefulSet(ctx context.Context, ns, name string, timeout t
 		st := s.Status
 		return st.ObservedGeneration >= s.Generation && st.ReadyReplicas >= want && st.UpdatedReplicas >= want &&
 			(st.UpdateRevision == "" || st.CurrentRevision == st.UpdateRevision), nil
+	})
+}
+
+// RestartStatefulSets and RestartDeployments restart the workloads matching selector (as
+// kubectl rollout restart: a pod template annotation), e.g. to read rotated secrets. The same id
+// again changes nothing, so a repeated step does not restart a second time.
+func (c *Client) RestartStatefulSets(ctx context.Context, ns, selector, id string) error {
+	l, err := c.typed.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	patch, err := restartPatch(id)
+	if err != nil {
+		return err
+	}
+	for _, s := range l.Items {
+		if _, err := c.typed.AppsV1().StatefulSets(ns).Patch(ctx, s.Name, types.MergePatchType, patch,
+			metav1.PatchOptions{FieldManager: FieldManager}); err != nil {
+			return fmt.Errorf("restart statefulset %s: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+// RestartDeployments restarts the deployments matching selector, like RestartStatefulSets.
+func (c *Client) RestartDeployments(ctx context.Context, ns, selector, id string) error {
+	l, err := c.typed.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	patch, err := restartPatch(id)
+	if err != nil {
+		return err
+	}
+	for _, d := range l.Items {
+		if _, err := c.typed.AppsV1().Deployments(ns).Patch(ctx, d.Name, types.MergePatchType, patch,
+			metav1.PatchOptions{FieldManager: FieldManager}); err != nil {
+			return fmt.Errorf("restart deployment %s: %w", d.Name, err)
+		}
+	}
+	return nil
+}
+
+func restartPatch(id string) ([]byte, error) {
+	return json.Marshal(map[string]any{"spec": map[string]any{"template": map[string]any{
+		"metadata": map[string]any{"annotations": map[string]string{RestartedAt: id}}}}})
+}
+
+// RestartedAt is the pod template annotation of RestartStatefulSets and RestartDeployments.
+const RestartedAt = "zero7ctl/restarted-at"
+
+// WaitStatefulSets waits until every statefulset matching selector has rolled out.
+func (c *Client) WaitStatefulSets(ctx context.Context, ns, selector string, timeout time.Duration) error {
+	l, err := c.typed.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	for _, s := range l.Items {
+		if err := c.WaitStatefulSet(ctx, ns, s.Name, timeout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var externalSecrets = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+
+// SyncExternalSecrets makes External Secrets read the store now (annotation force-sync, value
+// id) and waits until the Kubernetes Secret of every ExternalSecret matching selector holds the
+// value want gives for each remote key it reads (keys want does not know are not checked). It
+// fails without an ExternalSecret, or when one of the remote keys of want is read by none.
+func (c *Client) SyncExternalSecrets(ctx context.Context, ns, selector, id string, want map[string]string, timeout time.Duration) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{"force-sync": id}}})
+	if err != nil {
+		return err
+	}
+	res := c.dynamic.Resource(externalSecrets).Namespace(ns)
+	l, err := res.List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	if len(l.Items) == 0 {
+		return fmt.Errorf("no ExternalSecret %s in %s", selector, ns)
+	}
+	type check struct{ secret, key, remote string }
+	var checks []check
+	seen := map[string]bool{}
+	for _, es := range l.Items {
+		if _, err := res.Patch(ctx, es.GetName(), types.MergePatchType, patch,
+			metav1.PatchOptions{FieldManager: FieldManager}); err != nil {
+			return fmt.Errorf("sync %s: %w", es.GetName(), err)
+		}
+		target, _, _ := unstructured.NestedString(es.Object, "spec", "target", "name")
+		if target == "" {
+			target = es.GetName()
+		}
+		data, _, _ := unstructured.NestedSlice(es.Object, "spec", "data")
+		for _, d := range data {
+			m, _ := d.(map[string]any)
+			key, _, _ := unstructured.NestedString(m, "secretKey")
+			remote, _, _ := unstructured.NestedString(m, "remoteRef", "key")
+			if _, ok := want[remote]; ok && key != "" {
+				checks = append(checks, check{target, key, remote})
+				seen[remote] = true
+			}
+		}
+	}
+	for remote := range want {
+		if !seen[remote] {
+			return fmt.Errorf("no ExternalSecret reads %s", remote)
+		}
+	}
+	return poll(ctx, timeout, "external secrets "+selector, func(ctx context.Context) (bool, error) {
+		for _, ch := range checks {
+			data, ok, err := c.Secret(ctx, ns, ch.secret)
+			if err != nil {
+				return false, err
+			}
+			if !ok || string(data[ch.key]) != want[ch.remote] {
+				return false, nil
+			}
+		}
+		return true, nil
 	})
 }
 

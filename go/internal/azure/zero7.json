@@ -16,10 +16,18 @@
     "postgresMajor": { "type": "string", "defaultValue": "18" },
     "diskKeyExpiration": {
       "type": "int",
-      "metadata": { "description": "Unix time of the expiry of the first node disk key version" }
+      "metadata": {
+        "description": "Unix time of the expiry of the first node disk key version"
+      }
     },
     "dbAdminPassword": { "type": "securestring" },
-    "secrets": { "type": "secureObject" }
+    "secrets": { "type": "secureObject" },
+    "secretExpiration": {
+      "type": "int",
+      "metadata": {
+        "description": "Unix time the app secrets are due for rotation (at most a year ahead)"
+      }
+    }
   },
   "variables": {
     "tags": {
@@ -157,7 +165,11 @@
       "name": "[format('{0}/{1}', variables('vaultName'), items(parameters('secrets'))[copyIndex()].key)]",
       "copy": { "name": "secrets", "count": "[length(items(parameters('secrets')))]" },
       "dependsOn": ["[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"],
-      "properties": { "value": "[items(parameters('secrets'))[copyIndex()].value]" }
+      "properties": {
+        "value": "[items(parameters('secrets'))[copyIndex()].value]",
+        "contentType": "text/plain",
+        "attributes": { "enabled": true, "exp": "[parameters('secretExpiration')]" }
+      }
     },
     {
       "type": "Microsoft.Compute/diskEncryptionSets",
@@ -210,6 +222,7 @@
         "autoUpgradeProfile": { "upgradeChannel": "patch", "nodeOSUpgradeChannel": "NodeImage" },
         "oidcIssuerProfile": { "enabled": true },
         "securityProfile": { "workloadIdentity": { "enabled": true } },
+        "enableRBAC": true,
         "disableLocalAccounts": true,
         "addonProfiles": { "azurepolicy": { "enabled": true } },
         "diskEncryptionSetID": "[resourceId('Microsoft.Compute/diskEncryptionSets', format('des-{0}', parameters('name')))]",
